@@ -1,0 +1,13 @@
+{
+  "name": "reorna-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Re:Orna 社内ポータル（売上・案件・タスク・反響・事業構想）。posting_sys とは別アプリ",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "test": "node test/portal.test.mjs"
+  }
+}
