@@ -41,6 +41,12 @@ const r2 = parseProfitLoss(mf2, { fiscalStartYear: 2025 });
 eq('MF: 年の補完（年をまたぐ）', r2.months.map((m) => m.month), ['2025-04', '2025-05', '2025-12', '2026-01', '2026-02', '2026-03']);
 eq('MF: 粗利を計算', r2.months[0].gross, 50);
 
+// MF個人（確定申告）の科目名（数字は架空）
+const mf3 = ['勘定科目,1,2,3', '売上高合計,"100,000","200,000","300,000"', '売上原価,0,0,0', '売上総利益,"100,000","200,000","300,000"', '経費合計,"10,000","20,000","30,000"', '控除前所得金額,"90,000","180,000","270,000"'].join('\n');
+const r3 = parseProfitLoss(mf3, { fiscalStartYear: 2026 });
+eq('MF個人: 月と売上', [r3.months[0].month, r3.months[0].sales], ['2026-01', 100000]);
+eq('MF個人: 控除前所得金額を利益として', r3.months[2].op, 270000);
+
 let err = '';
 try { parseProfitLoss('a,b\n1,2'); } catch (e) { err = e.message; }
 eq('MF: 形式違いはエラー', /月の列/.test(err), true);
