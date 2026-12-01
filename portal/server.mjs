@@ -56,9 +56,12 @@ async function loadNotion(force) {
   if (!NOTION.token) return { projects: null, tasks: null, ideas: null, errors: {} };
   if (!force && notionCache.data && Date.now() - notionCache.at < 5 * 60 * 1000) return notionCache.data;
   const errors = {};
+  // 案件とタスクが同じDBのときは1回だけ読む
+  const raw = new Map();
+  const get = (id) => { if (!raw.has(id)) raw.set(id, queryDatabase(id, { token: NOTION.token, version: NOTION.version })); return raw.get(id); };
   const one = async (key, id, map) => {
     if (!id) return null;
-    try { return map(await queryDatabase(id, { token: NOTION.token, version: NOTION.version })); } catch (e) { errors[key] = e.message; return null; }
+    try { return map(await get(id)); } catch (e) { errors[key] = e.message; return null; }
   };
   const [projects, tasks, ideas] = await Promise.all([
     one('projects', NOTION.projects, mapProjects), one('tasks', NOTION.tasks, mapTasks), one('ideas', NOTION.ideas, mapIdeas),

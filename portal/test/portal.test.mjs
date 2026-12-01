@@ -84,6 +84,25 @@ eq('集計: 進行中の案件（完了・失注を除く）', s.projects.active
 eq('集計: 見込み金額', s.projects.pipelineAmount, 300000);
 eq('集計: 今月の予定', s.projects.thisMonth.amount, 300000);
 eq('集計: 顧客別は失注を除く', s.projects.clients.map((c) => c.client), ['A社', 'B社']);
+// 実際のNotion構成（案件とタスクが同じDB、種別・工程・分類・配布期間）
+const R = [
+  page({ タスク名: { type: 'title', title: [{ plain_text: 'ビート水戸' }] }, 種別: { type: 'select', select: { name: '案件' } }, 工程: { type: 'select', select: { name: '印刷手配' } }, ステータス: { type: 'status', status: { name: '進行中' } }, 分類: { type: 'select', select: { name: 'ビート' } }, '金額(税抜)': { type: 'number', number: 200000 }, 期限: { type: 'date', date: { start: '2026-12-02' } }, 配布期間: { type: 'date', date: { start: '2026-12-07', end: '2026-12-14' } }, ネクストアクション: { type: 'rich_text', rich_text: [{ plain_text: '入稿データ確認' }] }, ボール: { type: 'multi_select', multi_select: [{ name: '外注' }] } }),
+  page({ タスク名: { type: 'title', title: [{ plain_text: '＆VIGO神楽坂' }] }, 種別: { type: 'select', select: { name: '案件' } }, 工程: { type: 'select', select: { name: '請求' } }, ステータス: { type: 'status', status: { name: '完了' } }, 分類: { type: 'select', select: { name: '＆VIGO' } }, '金額(税抜)': { type: 'number', number: null }, 期限: { type: 'date', date: null }, 配布期間: { type: 'date', date: null } }),
+  page({ タスク名: { type: 'title', title: [{ plain_text: '請求書発行' }] }, 種別: { type: 'select', select: { name: 'タスク' } }, 工程: { type: 'select', select: { name: '請求' } }, ステータス: { type: 'status', status: { name: '未着手' } }, 分類: { type: 'select', select: { name: '経理' } }, 期限: { type: 'date', date: { start: '2026-11-29' } } }),
+];
+const rp = mapProjects(R);
+eq('実DB: 種別＝案件だけが案件', rp.map((x) => x.title), ['ビート水戸', '＆VIGO神楽坂']);
+eq('実DB: 工程を段階として表示', rp[0].status, '印刷手配');
+eq('実DB: 完了の判定', [rp[0].done, rp[1].done], [false, true]);
+eq('実DB: 日付は配布期間を優先', rp[0].date, '2026-12-07');
+eq('実DB: 分類を顧客の代わりに', rp[0].client, 'ビート');
+const rt = mapTasks(R);
+eq('実DB: タスクは案件の行も含む', rt.filter((t) => !t.done).map((t) => t.title), ['ビート水戸', '請求書発行']);
+eq('実DB: ネクストアクションとボール', [rt[0].next, rt[0].ball], ['入稿データ確認', '外注']);
+const rs = buildSummary({ projects: rp, tasks: rt }, { today: new Date(2026, 10, 30) });
+eq('実DB: 金額入力の件数', [rs.projects.activeCount, rs.projects.amountFilled], [1, 1]);
+eq('実DB: 工程別チップ', rs.projects.byStatus.map((s) => s.status), ['印刷手配', '完了']);
+
 eq('集計: 期限切れタスク', s.tasks.overdue.map((t) => t.title), ['報告書']);
 eq('集計: 7日以内', s.tasks.week.map((t) => t.title), ['発注']);
 eq('集計: 最新月', s.finance.latest.month, '2026-03');

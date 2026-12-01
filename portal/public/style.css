@@ -140,3 +140,7 @@ body.masked .chart svg { filter: blur(6px); }
 .lockbox label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
 .lockbox input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 16px; background: var(--surface); color: var(--text); }
 .lockbox button { padding: 8px; border: none; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; }
+
+.nexta { color: var(--text-2); font-size: 12px; }
+.tag.ball-先方 { border-color: var(--series-1); color: var(--series-1); }
+.tag.ball-外注 { border-color: var(--series-2); color: var(--series-2); }

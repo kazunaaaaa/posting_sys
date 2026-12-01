@@ -97,8 +97,9 @@ function kpis(d) {
     tiles.push(kpi('粗利率', pct(f.grossMargin), `今期累計 ${pct(f.ytdGrossMargin)}　粗利 <span class="money">${man(f.latest.gross)}万円</span>`));
   } else tiles.push(kpi('売上（MF）', '—', '下の「データの取り込み」から損益推移表CSVを入れてください'));
   if (p) {
-    tiles.push(kpi('進行中の案件', `${p.activeCount}<small>件</small>`, `見込み金額 <span class="money">${man(p.pipelineAmount)}万円</span>`));
-    tiles.push(kpi(`今月の予定案件（${+p.thisMonth.month.slice(5)}月）`, `<span class="money">${man(p.thisMonth.amount)}<small>万円</small></span>`, `${p.thisMonth.count}件（案件の日付が今月）`));
+    const filled = (n, of) => (n < of ? `（金額入力 ${n}/${of}件）` : '');
+    tiles.push(kpi('進行中の案件', `${p.activeCount}<small>件</small>`, p.amountFilled ? `見込み金額 <span class="money">${man(p.pipelineAmount)}万円</span>${filled(p.amountFilled, p.activeCount)}` : 'Notionの「金額(税抜)」が未入力です'));
+    tiles.push(kpi(`今月配布の案件（${+p.thisMonth.month.slice(5)}月）`, p.thisMonth.amountFilled ? `<span class="money">${man(p.thisMonth.amount)}<small>万円</small></span>` : `${p.thisMonth.count}<small>件</small>`, `${p.thisMonth.count}件${filled(p.thisMonth.amountFilled, p.thisMonth.count)}`));
   } else tiles.push(kpi('案件（Notion）', '—', 'Notionが未接続です'));
   if (t) {
     const over = t.overdue.length;
@@ -179,16 +180,16 @@ const link = (x, text) => (x.url ? `<a href="${esc(x.url)}" target="_blank" rel=
 function projectsCard(p) {
   if (!p) return `<section class="card"><h2>案件</h2>${notionEmpty('案件', 'NOTION_DB_PROJECTS')}</section>`;
   const chips = p.byStatus.map((s) => `<span class="chipx ${s.kind}">${esc(s.status)}<b>${s.count}</b> <span class="money">${man(s.amount)}万</span></span>`).join('');
-  const rows = p.active.map((x) => `<tr><td>${md(x.date) || '—'}</td><td class="conf">${link(x, x.title)}</td><td class="conf">${esc(x.client)}</td><td><span class="tag">${esc(x.status)}</span></td><td class="num money">${yen(x.amount)}</td></tr>`).join('');
+  const rows = p.active.map((x) => `<tr><td>${md(x.date) || '—'}</td><td class="conf">${link(x, x.title)}</td><td class="conf">${esc(x.client)}</td><td><span class="tag">${esc(x.status)}</span></td><td class="num money">${x.amount == null ? '<span class="tag">未入力</span>' : yen(x.amount)}</td></tr>`).join('');
   return `<section class="card"><h2>案件 <span class="meta">進行中 ${p.activeCount}件 ／ 全${p.total}件</span></h2>
     <div class="chips">${chips}</div>
-    <h3>進行中（日付の近い順）</h3>
-    <div class="scroll"><table><thead><tr><th>日付</th><th>案件</th><th>顧客</th><th>状態</th><th class="num">金額</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">進行中の案件はありません</td></tr>'}</tbody></table></div></section>`;
+    <h3>進行中（工程が先のもの順）</h3>
+    <div class="scroll"><table><thead><tr><th>日付</th><th>案件</th><th>分類</th><th>工程</th><th class="num">金額</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">進行中の案件はありません</td></tr>'}</tbody></table></div></section>`;
 }
 
 function tasksCard(t) {
   if (!t) return `<section class="card"><h2>タスク</h2>${notionEmpty('タスク', 'NOTION_DB_TASKS')}</section>`;
-  const li = (x, over) => `<li class="${over ? 'over' : ''}"><span class="due">${x.due ? md(x.due) : '期限なし'}</span><span class="conf" style="flex:1">${link(x, x.title)}</span>${x.priority ? `<span class="tag">${esc(x.priority)}</span>` : ''}</li>`;
+  const li = (x, over) => `<li class="${over ? 'over' : ''}"><span class="due">${x.due ? md(x.due) : '期限なし'}</span><span style="flex:1"><span class="conf">${link(x, x.title)}</span>${x.next ? `<br><small class="nexta conf">→ ${esc(x.next)}</small>` : ''}</span>${x.ball ? x.ball.split(', ').map((b) => `<span class="tag ball-${esc(b)}">${esc(b)}</span>`).join('') : ''}${x.priority ? `<span class="tag">${esc(x.priority)}</span>` : ''}</li>`;
   const block = (title, arr, over) => (arr.length ? `<h3>${title}（${arr.length}）</h3><ul class="tasks">${arr.map((x) => li(x, over)).join('')}</ul>` : '');
   const body = block('⚠ 期限切れ', t.overdue, true) + block('今日', t.today) + block('7日以内', t.week) + block('期限なし', t.noDue);
   return `<section class="card"><h2>タスク <span class="meta">未完了 ${t.openCount}件</span></h2>${body || '<p class="empty">未完了のタスクはありません</p>'}</section>`;
@@ -205,15 +206,15 @@ function reactionsCard(r) {
 }
 
 function clientsCard(p) {
-  if (!p) return `<section class="card"><h2>顧客別の案件金額</h2><p class="empty">Notionの案件データベースをつなぐと表示されます。</p></section>`;
+  if (!p) return `<section class="card"><h2>分類・顧客別</h2><p class="empty">Notionの案件データベースをつなぐと表示されます。</p></section>`;
   const max = Math.max(...p.clients.map((c) => c.amount), 1);
-  const rows = p.clients.map((c) => `<tr><td class="conf">${esc(c.client)}</td><td class="num">${c.count}件</td><td class="num money">${yen(c.amount)}</td><td style="width:35%"><div style="height:8px;border-radius:0 4px 4px 0;background:var(--series-1);width:${(c.amount / max) * 100}%"></div></td></tr>`).join('');
-  return `<section class="card"><h2>顧客別の案件金額 <span class="meta">失注・中止を除く 上位10社</span></h2><div class="scroll"><table><tbody>${rows}</tbody></table></div></section>`;
+  const rows = p.clients.map((c) => `<tr><td class="conf">${esc(c.client)}</td><td class="num">${c.count}件<br><small>進行中 ${c.active}</small></td><td class="num money">${yen(c.amount)}</td><td style="width:35%"><div style="height:8px;border-radius:0 4px 4px 0;background:var(--series-1);width:${(c.amount / max) * 100}%"></div></td></tr>`).join('');
+  return `<section class="card"><h2>分類・顧客別 <span class="meta">失注・中止を除く</span></h2><div class="scroll"><table><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function ideasCard(i) {
   if (!i) return `<section class="card"><h2>事業構想</h2>${notionEmpty('事業構想', 'NOTION_DB_IDEAS')}</section>`;
-  const cols = i.groups.map((g) => `<div class="ideacol"><h4>${esc(g.status)}（${g.items.length}）</h4>${g.items.map((x) => `<div class="idea"><b>${link(x, x.title)}</b>${x.memo ? `<p>${esc(x.memo)}</p>` : ''}</div>`).join('')}</div>`).join('');
+  const cols = i.groups.map((g) => `<div class="ideacol"><h4>${esc(g.status)}（${g.items.length}）</h4>${g.items.map((x) => `<div class="idea"><b>${link(x, x.title)}</b>${x.impact ? ` <span class="tag">インパクト ${esc(x.impact)}</span>` : ''}${x.memo ? `<p>${esc(x.memo)}</p>` : ''}${x.next ? `<p>次の一手：${esc(x.next)}</p>` : ''}</div>`).join('')}</div>`).join('');
   return `<section class="card"><h2>事業構想 <span class="meta">${i.total}件</span></h2><div class="ideas">${cols}</div></section>`;
 }
 

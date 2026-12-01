@@ -1,5 +1,5 @@
 // 各データをまとめて、ポータルの画面に出す数字（KPI）を作る
-import { DONE_RE, LOST_RE } from './notion.mjs';
+import { STAGE_ORDER } from './notion.mjs';
 import { enrichReactions, reactionTotals } from './reaction.mjs';
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -33,31 +33,33 @@ export function financeSummary(months = [], { fiscalStartMonth = 1 } = {}) {
 
 export function projectSummary(projects = [], today = new Date()) {
   if (!projects.length) return null;
-  const isActive = (p) => !DONE_RE.test(p.status) && !LOST_RE.test(p.status);
-  const active = projects.filter(isActive);
-  const order = [];
-  for (const p of projects) if (!order.includes(p.status)) order.push(p.status);
-  const byStatus = order.map((s) => {
-    const rows = projects.filter((p) => p.status === s);
-    return { status: s, count: rows.length, amount: rows.reduce((t, p) => t + (p.amount || 0), 0), kind: DONE_RE.test(s) ? 'done' : LOST_RE.test(s) ? 'lost' : 'active' };
-  });
+  const active = projects.filter((p) => !p.done && !p.lost);
+  const rank = (s) => { const i = STAGE_ORDER.indexOf(s); return i < 0 ? 50 : i; };
+  const stages = [...new Set(active.map((p) => p.status))].sort((a, b) => rank(a) - rank(b));
+  const group = (label, rows, kind) => ({ status: label, count: rows.length, amount: rows.reduce((t, p) => t + (p.amount || 0), 0), kind });
+  const byStatus = [
+    ...stages.map((s) => group(s, active.filter((p) => p.status === s), 'active')),
+    ...(projects.some((p) => p.done) ? [group('完了', projects.filter((p) => p.done), 'done')] : []),
+    ...(projects.some((p) => p.lost) ? [group('失注・中止', projects.filter((p) => p.lost), 'lost')] : []),
+  ];
   const thisMonth = ymd(today).slice(0, 7);
-  const monthRows = projects.filter((p) => (p.date || '').startsWith(thisMonth) && !LOST_RE.test(p.status));
+  const monthRows = projects.filter((p) => (p.date || '').startsWith(thisMonth) && !p.lost);
   const clients = {};
   for (const p of projects) {
-    if (LOST_RE.test(p.status)) continue;
-    const k = p.client || '（顧客未設定）';
-    clients[k] ??= { client: k, count: 0, amount: 0 };
-    clients[k].count++; clients[k].amount += p.amount || 0;
+    if (p.lost) continue;
+    const k = p.client || '（未設定）';
+    clients[k] ??= { client: k, count: 0, amount: 0, active: 0 };
+    clients[k].count++; clients[k].amount += p.amount || 0; if (!p.done) clients[k].active++;
   }
   return {
     total: projects.length,
     activeCount: active.length,
     pipelineAmount: active.reduce((t, p) => t + (p.amount || 0), 0),
-    thisMonth: { month: thisMonth, count: monthRows.length, amount: monthRows.reduce((t, p) => t + (p.amount || 0), 0) },
+    amountFilled: active.filter((p) => p.amount != null).length,
+    thisMonth: { month: thisMonth, count: monthRows.length, amount: monthRows.reduce((t, p) => t + (p.amount || 0), 0), amountFilled: monthRows.filter((p) => p.amount != null).length },
     byStatus,
-    active: active.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999'))).slice(0, 30),
-    clients: Object.values(clients).sort((a, b) => b.amount - a.amount).slice(0, 10),
+    active: active.sort((a, b) => rank(b.status) - rank(a.status) || String(a.date || '9999').localeCompare(String(b.date || '9999'))).slice(0, 40),
+    clients: Object.values(clients).sort((a, b) => b.amount - a.amount || b.count - a.count).slice(0, 10),
   };
 }
 

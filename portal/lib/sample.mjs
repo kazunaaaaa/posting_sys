@@ -21,17 +21,17 @@ export function sampleData(today = new Date()) {
     ['A社 1月 全店折込', 'A社（飲食FC本部）', '見込み', 900000, 45],
     ['F店 秋の配布', 'F店（サロン）', '完了', 210000, -20],
     ['G店 ポスティング', 'G店（飲食）', '失注', 150000, -10],
-  ].map(([title, client, status, amount, dd], i) => ({ id: `p${i}`, url: null, title, client, status, amount, cost: Math.round(amount * 0.6), date: add(today, dd), industry: '' }));
+  ].map(([title, client, status, amount, dd], i) => ({ id: `p${i}`, url: null, title, client, status, done: status === '完了', lost: status === '失注', amount, cost: Math.round(amount * 0.6), date: add(today, dd), industry: '' }));
   const tasks = [
     ['A社 配布報告書の作成', -2, '高'], ['B店 チラシ初稿の確認依頼', 0, '高'], ['C社 配布会社へ発注', 1, '中'],
     ['D教室 見積の追客', 3, '中'], ['MF 11月分の仕訳確認', 5, '低'], ['E店 前回反響の振り返り資料', 6, '中'], ['新サービスの価格表を作る', null, '低'],
-  ].map(([title, dd, priority], i) => ({ id: `t${i}`, url: null, title, status: '未着手', done: false, due: dd === null ? null : add(today, dd), priority, project: '' }));
+  ].map(([title, dd, priority], i) => ({ id: `t${i}`, url: null, title, kind: 'タスク', next: '', ball: i % 3 === 1 ? '先方' : '自分', status: '未着手', done: false, due: dd === null ? null : add(today, dd), priority, group: '' }));
   const ideas = [
     ['反響レポートの有料オプション化', '検証中', '既存客の単価アップ。月額での提供を想定'],
     ['FC本部向け 全店一括の配布パッケージ', '検証中', '本部の決裁1回で複数店を受注'],
     ['商圏分析の単体販売', 'アイデア', '配布を伴わない相談への対応'],
     ['自社チラシで新規開拓', '実行中', '買取業種に絞ってテスト'],
-  ].map(([title, status, memo], i) => ({ id: `i${i}`, url: null, title, status, category: '', memo, impact: '', edited: null }));
+  ].map(([title, status, memo], i) => ({ id: `i${i}`, url: null, title, status, category: '', memo, next: '', impact: i < 2 ? '大' : '中', review: null, edited: null }));
   const reactions = [
     ['A社 秋の折込', 'A社（飲食FC本部）', '飲食', '折込', -40, 30000, 96, 31, 165000],
     ['B店 オープン告知', 'B店（買取FC）', '買取', 'ポスティング', -55, 8000, 41, 12, 52000],
