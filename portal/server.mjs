@@ -13,31 +13,50 @@ import { sampleData } from './lib/sample.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 
-// ---- .env（portal/.env）を読む ----
-function loadEnv(file) {
-  if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (!m || line.trim().startsWith('#')) continue;
-    if (process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+// ---- .env を読む ----
+// Notion・PIN・期首月の設定は、.env を保存し直せば再起動しなくても次の画面更新で反映する
+const ENV_FILE = path.join(DIR, '.env');
+const SHELL_ENV = { ...process.env };
+function parseEnvFile(file) {
+  const out = {};
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  for (const line of text.split(/\r?\n|\r/)) {
+    if (line.trim().startsWith('#')) continue;
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*[=＝]\s*(.*?)\s*$/);
+    if (!m) continue;
+    // テキストエディットが「“ ”」に変えた引用符や、見えない空白も取り除く
+    out[m[1]] = m[2].replace(/^(['"“”‘’])(.*)(['"“”‘’])$/, '$2').replace(/[\u200B-\u200D\u2060\u3000]/g, '').trim();
   }
+  return out;
 }
-loadEnv(path.join(DIR, '.env'));
+let envMtime = null, fileEnv = {}, envFound = false;
+let PIN = '', FISCAL_START_MONTH = 1, NOTION = {};
+function refreshEnv() {
+  let m = -1;
+  try { m = fs.statSync(ENV_FILE).mtimeMs; } catch { /* なし */ }
+  if (m === envMtime) return;
+  envMtime = m; envFound = m >= 0;
+  try { fileEnv = envFound ? parseEnvFile(ENV_FILE) : {}; } catch { fileEnv = {}; }
+  const get = (k) => SHELL_ENV[k] || fileEnv[k] || '';
+  PIN = get('PORTAL_PIN');
+  FISCAL_START_MONTH = Math.min(12, Math.max(1, +get('PORTAL_FISCAL_START_MONTH') || 1));
+  NOTION = {
+    token: get('NOTION_TOKEN'),
+    version: get('NOTION_VERSION') || '2022-06-28',
+    projects: get('NOTION_DB_PROJECTS'),
+    tasks: get('NOTION_DB_TASKS'),
+    ideas: get('NOTION_DB_IDEAS'),
+  };
+  notionCache = { at: 0, data: null };
+}
+let notionCache = { at: 0, data: null };
+refreshEnv();
 
-const env = process.env;
+const env = { ...SHELL_ENV, ...fileEnv };
 const PORT = +env.PORTAL_PORT || 4100;
 const HOST = env.PORTAL_HOST || '127.0.0.1';
-const PIN = env.PORTAL_PIN || '';
 const DATA_DIR = env.PORTAL_DATA_DIR || path.join(DIR, 'data');
 const STORE = path.join(DATA_DIR, 'store.json');
-const FISCAL_START_MONTH = Math.min(12, Math.max(1, +env.PORTAL_FISCAL_START_MONTH || 1));
-const NOTION = {
-  token: env.NOTION_TOKEN || '',
-  version: env.NOTION_VERSION || '2022-06-28',
-  projects: env.NOTION_DB_PROJECTS || '',
-  tasks: env.NOTION_DB_TASKS || '',
-  ideas: env.NOTION_DB_IDEAS || '',
-};
 
 // ---- 保存（取り込んだCSVの結果だけ。元ファイルは保存しない） ----
 function readStore() {
@@ -51,7 +70,6 @@ function writeStore(s) {
 }
 
 // ---- Notion（5分キャッシュ） ----
-let notionCache = { at: 0, data: null };
 async function loadNotion(force) {
   if (!NOTION.token) return { projects: null, tasks: null, ideas: null, errors: {} };
   if (!force && notionCache.data && Date.now() - notionCache.at < 5 * 60 * 1000) return notionCache.data;
@@ -92,6 +110,7 @@ async function readJson(req, limit = 5 * 1024 * 1024) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 async function handle(req, res) {
+  refreshEnv();
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
 
@@ -138,7 +157,7 @@ async function handle(req, res) {
         sources: {
           mf: store.finance ? { importedAt: store.finance.importedAt, file: store.finance.file, range: [store.finance.months[0]?.month, store.finance.months.at(-1)?.month] } : null,
           reactions: store.reactions ? { importedAt: store.reactions.importedAt, file: store.reactions.file, count: store.reactions.items.length } : null,
-          notion: { configured: Boolean(NOTION.token), projects: Boolean(NOTION.projects), tasks: Boolean(NOTION.tasks), ideas: Boolean(NOTION.ideas), errors: notion.errors, fetchedAt: notionCache.at ? new Date(notionCache.at).toISOString() : null },
+          notion: { envFound, envFile: ENV_FILE, configured: Boolean(NOTION.token), projects: Boolean(NOTION.projects), tasks: Boolean(NOTION.tasks), ideas: Boolean(NOTION.ideas), errors: notion.errors, fetchedAt: notionCache.at ? new Date(notionCache.at).toISOString() : null },
         },
       });
     }

@@ -162,11 +162,16 @@ export function mapIdeas(pages) {
 const idOf = (v) => String(v).replace(/^.*?([0-9a-f]{32}|[0-9a-f-]{36}).*$/i, '$1').replace(/-/g, '');
 
 async function call(url, { token, version, method = 'GET', body }) {
-  const res = await fetch(url, {
+  let res;
+  try {
+    res = await fetch(url, {
     method,
     headers: { Authorization: `Bearer ${token}`, 'Notion-Version': version, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    });
+  } catch (e) {
+    throw new Error(`Notionに接続できません（インターネット接続を確認してください：${e.cause?.code || e.message}）`);
+  }
   const j = await res.json().catch(() => ({}));
   return { res, j };
 }

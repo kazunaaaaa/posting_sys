@@ -222,7 +222,8 @@ function notionEmpty(name, envName) {
   const n = data.sources?.notion;
   const key = { NOTION_DB_PROJECTS: 'projects', NOTION_DB_TASKS: 'tasks', NOTION_DB_IDEAS: 'ideas' }[envName];
   if (n?.errors?.[key]) return `<p class="err">Notionの読み込みに失敗しました：${esc(n.errors[key])}</p>`;
-  if (!n?.configured) return `<p class="empty">Notionが未接続です。<code>portal/.env</code> に <code>NOTION_TOKEN</code> と <code>${envName}</code> を設定してください（手順は README）。</p>`;
+  if (!n?.envFound) return `<p class="err">設定ファイル（.env）が見つかりません：${esc(n?.envFile || '')}<br>ターミナルで <code>bash ~/Desktop/Re:Orna\\ ポータル.command --env</code> を実行すると作成して開きます。</p>`;
+  if (!n.configured) return `<p class="empty">Notionが未接続です。設定ファイル（${esc(n.envFile)}）の <code>NOTION_TOKEN=</code> が空です。トークンを貼って保存すると、この画面の「更新」で反映されます。</p>`;
   if (!n[key]) return `<p class="empty"><code>${envName}</code> に${name}のデータベースIDを設定すると表示されます。</p>`;
   return `<p class="empty">${name}のデータがありません。</p>`;
 }
@@ -249,7 +250,7 @@ function importsCard(d) {
       <p class="err" id="reMsg"></p></div>
     <div class="imp"><h4>③ 案件・タスク・事業構想（Notion）</h4>
       <p>${n.configured ? '接続済み' : '未接続'}　案件 ${n.projects ? '✓' : '—'}　タスク ${n.tasks ? '✓' : '—'}　構想 ${n.ideas ? '✓' : '—'}</p>
-      <p>${n.fetchedAt ? `最終読み込み ${when(n.fetchedAt)}（5分ごとに自動で読み直し。すぐ反映するには「更新」）` : '設定は portal/.env で行います（README参照）'}</p>
+      <p>${n.fetchedAt ? `最終読み込み ${when(n.fetchedAt)}（5分ごとに自動で読み直し。すぐ反映するには「更新」）` : `設定ファイル：${esc(n.envFile || '')}${n.envFound === false ? '（見つかりません）' : ''}`}</p>
       ${Object.entries(n.errors || {}).map(([k, v]) => `<p class="err">${esc(k)}: ${esc(v)}</p>`).join('')}</div>
   </div></section>`;
 }
