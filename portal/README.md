@@ -13,14 +13,20 @@ posting_sys（エリア選択システム）とは **別のアプリ** です。
 
 ## 起動（Mac）
 
-1. 初回だけ、ターミナルで `portal` フォルダに移動し、設定ファイルを作る
-   ```bash
-   cp .env.example .env
-   ```
-2. `start-portal-mac.command` をダブルクリック → ブラウザで http://localhost:4100 が開く
+**初回だけ**、ターミナルに次の1行を貼り付けて実行すると、デスクトップに「Re:Orna ポータル」ができて起動します。
 
-追加のインストールは不要です（Node.js 18 以上があれば動きます。posting_sys 用に入れたもので足ります）。
-画面を確認するだけなら、右上の「サンプル表示」で架空のデータを表示できます。
+```bash
+curl -fsSL https://raw.githubusercontent.com/kazunaaaaa/posting_sys/claude/sharp-mendel-le5l5q/portal/start-portal-mac.command -o ~/Desktop/Re:Orna\ ポータル.command && chmod +x ~/Desktop/Re:Orna\ ポータル.command && open ~/Desktop/Re:Orna\ ポータル.command
+```
+
+以降は **デスクトップの「Re:Orna ポータル」をダブルクリック** するだけです。毎回、最新版を取得して `~/reorna-portal` に置き、http://localhost:4100 を開きます。
+
+- 設定ファイル `.env` と取り込んだデータ `data/` は、更新しても残ります
+- 初回は `.env` が自動で作られ、テキストエディットで開きます。Notionのトークンなどを貼って保存し、もう一度ダブルクリックしてください
+- あとから設定を変えるとき：`bash ~/Desktop/Re:Orna\ ポータル.command --env`
+- posting_sys（`~/posting-sys`・4000番）とは別のフォルダ・別のポートです。posting_sys の更新でポータルの設定が消えることはありません
+- 追加のインストールは不要です（Node.js 18 以上。posting_sys 用に入れたもので足ります）
+- 画面を確認するだけなら、右上の「サンプル表示」で架空のデータを表示できます
 
 ## お客様との打ち合わせ中に見られないために
 
