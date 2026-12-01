@@ -62,6 +62,32 @@ update_code() {
   rm -rf "$tmp"
 }
 
+# 同時に2つ起動されると、更新中のフォルダからサーバーが動いて壊れるため、1つだけにする
+LOCK="${TMPDIR:-/tmp}/reorna-portal.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null; else die "別の画面でポータルを起動中です。そちらが終わってから、もう一度ダブルクリックしてください"; fi
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+PORT=$(grep -E '^PORTAL_PORT=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2); PORT=${PORT:-4100}
+
+# 動いている古いポータルがあれば止める（ダブルクリック＝再起動）
+if [ "$1" != "--env" ] && command -v lsof >/dev/null 2>&1; then
+  for pid in $(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null); do
+    if ps -o command= -p "$pid" 2>/dev/null | grep -q "server.mjs"; then kill "$pid" 2>/dev/null && ok "動いていたポータルを止めました（再起動します）"; fi
+  done
+  for i in 1 2 3 4 5; do lsof -ti "tcp:$PORT" -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 1; done
+fi
+
+# 前回の更新が途中で止まっていたら片付ける（設定・データは本体へ戻す）
+for old in "$APP_DIR".updating-*; do
+  [ -d "$old" ] || continue
+  for keep in .env data; do
+    if [ -e "$old/$keep" ] && [ ! -e "$APP_DIR/$keep" ] && [ -d "$APP_DIR" ]; then mv "$old/$keep" "$APP_DIR/$keep"; fi
+  done
+  [ -e "$old/.env" ] || rm -rf "$old"
+done
+
 [ -z "$DEV" ] && update_code
 cd "$APP_DIR" || die "$APP_DIR に移動できません"
 
@@ -74,13 +100,13 @@ if [ ! -f .env ]; then
   printf '  保存したら、この画面で Ctrl + C → デスクトップの「Re:Orna ポータル」をもう一度ダブルクリックすると反映されます。\n\n'
 fi
 
-PORT=$(grep -E '^PORTAL_PORT=' .env 2>/dev/null | cut -d= -f2); PORT=${PORT:-4100}
 if curl -fs "http://localhost:$PORT/api/health" >/dev/null 2>&1; then
-  ok "すでに起動しています"; open "http://localhost:$PORT"; exit 0
+  die "4100番を別のプログラムが使っています。.env の PORTAL_PORT を別の番号（例: 4110）にしてください"
 fi
 [ -z "$FIRST" ] && ( for i in $(seq 1 30); do sleep 1; curl -fs "http://localhost:$PORT/api/health" >/dev/null 2>&1 && { open "http://localhost:$PORT"; break; }; done ) &
 printf '  🌐 http://localhost:%s  （止めるときは Ctrl + C）\n\n' "$PORT"
-exec node server.mjs
+rmdir "$LOCK" 2>/dev/null; trap - EXIT
+exec node "$APP_DIR/server.mjs"
 }
 
 main "$@"
