@@ -45,6 +45,11 @@ bash ~/Desktop/ポスティング起動.command --install-autostart     # 登録
 bash ~/Desktop/ポスティング起動.command --status                # 状態の確認
 bash ~/Desktop/ポスティング起動.command --uninstall-autostart   # 解除
 ```
+
+**動かなくなったとき（macOS・Node.js の更新後など）**: ターミナルで次の1行を実行すると、最新版の取得 → 部品の入れ直し → 画面の作り直し → 自動起動の再登録 まで自動で行います。失敗した場合はデスクトップに「ポスティング診断.txt」（APIキーは伏せ字）を作ります。
+```bash
+curl -fsSL https://raw.githubusercontent.com/kazunaaaaa/posting_sys/claude/posting-area-distribution-s7c07d/start-mac.command -o ~/Desktop/ポスティング起動.command && bash ~/Desktop/ポスティング起動.command --repair
+```
 - ログイン時に、最新コードの取得 → 起動 → ブラウザ表示を自動で行い、町丁目データの事前取得は裏で進めます。落ちた場合は自動で再起動します。
 - アプリ本体は `~/posting-sys` に置きます（自動起動のプログラムはmacOSの保護によりデスクトップを読めないことがあるため）。`.env` はデスクトップの旧フォルダから自動で引き継ぎます。
 - ログ: `~/Library/Logs/posting-sys.log`（事前取得は `posting-sys-prefetch.log`）

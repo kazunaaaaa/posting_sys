@@ -159,6 +159,7 @@ ensure_env() {
 
 install_deps() {
   say "部品をインストール（初回は数分）"
+  cd "$APP_DIR" || die "$APP_DIR に移動できません"
   if npm run install:all --silent >"$APP_DIR/.install.log" 2>&1; then ok "インストール完了"; return 0; fi
   # OSやNode.jsの更新後は、古い部品が合わなくなることがある → 消して入れ直す
   warn "インストールに失敗したため、部品を消して入れ直します"
@@ -181,11 +182,11 @@ prefetch_fg() {
 }
 
 build_client() {
-  if npm --prefix client run --silent build >"$APP_DIR/.build.log" 2>&1; then ok "画面を準備しました"; return 0; fi
+  if npm --prefix "$APP_DIR/client" run --silent build >"$APP_DIR/.build.log" 2>&1 && [ -f "$APP_DIR/client/dist/index.html" ]; then ok "画面を準備しました"; return 0; fi
   # 画面の部品（esbuild 等）がOS・CPUの種類と合わなくなった場合 → 入れ直して再試行
   warn "画面の準備に失敗したため、画面の部品を入れ直します"
   rm -rf "$APP_DIR/client/node_modules"
-  if npm --prefix client install --silent >>"$APP_DIR/.build.log" 2>&1 && npm --prefix client run --silent build >>"$APP_DIR/.build.log" 2>&1; then
+  if npm --prefix "$APP_DIR/client" install --silent >>"$APP_DIR/.build.log" 2>&1 && npm --prefix "$APP_DIR/client" run --silent build >>"$APP_DIR/.build.log" 2>&1 && [ -f "$APP_DIR/client/dist/index.html" ]; then
     ok "画面を準備しました（入れ直し）"
   else
     tail -20 "$APP_DIR/.build.log"; die "画面のビルドに失敗しました"
