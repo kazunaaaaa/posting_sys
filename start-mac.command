@@ -10,6 +10,7 @@
 #    bash ポスティング起動.command --install-autostart   Macログイン時の自動起動を登録（--no-browser で起動時にブラウザを開かない）
 #    bash ポスティング起動.command --uninstall-autostart 自動起動を解除
 #    bash ポスティング起動.command --status              自動起動・アプリの状態を表示
+#    bash ポスティング起動.command --repair              動かなくなったときの修復（部品の入れ直し・自動起動の再登録・診断ファイル作成）
 #
 #  設定（環境変数で上書き可）:
 #    APP_DIR        アプリの置き場所（既定: ~/posting-sys）
@@ -35,6 +36,7 @@ main() {
     --install-autostart)   shift; install_autostart "$@" ;;
     --uninstall-autostart) uninstall_autostart ;;
     --status)              show_status ;;
+    --repair)              repair_mode ;;
     *)                     interactive_mode ;;
   esac
 }
@@ -43,7 +45,7 @@ main() {
 say()  { printf '\n\033[1;35m▶ %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32m✓ %s\033[0m\n' "$1"; }
 warn() { printf '  \033[33m! %s\033[0m\n' "$1"; }
-die()  { printf '\n\033[31m✗ %s\033[0m\n' "$1"; pause; exit 1; }
+die()  { printf '\n\033[31m✗ %s\033[0m\n' "$1"; write_diagnostics "$1"; pause; exit 1; }
 pause() { if [ -t 0 ]; then read -r -p "  Enter キーで閉じます…" _; fi; }
 open_url() { if command -v open >/dev/null 2>&1; then open "$1"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1; fi; }
 healthy() { curl -fs "http://localhost:$PORT/api/health" >/dev/null 2>&1; }
@@ -53,12 +55,32 @@ autostart_installed() { [ -f "$PLIST" ]; }
 # ---------- 共通ステップ ----------
 check_node() {
   say "Node.js を確認"
+  # macOSやHomebrewの更新でPATHから外れることがあるので、よくある場所も探す
+  if ! command -v node >/dev/null 2>&1; then
+    local d
+    for d in /usr/local/bin /opt/homebrew/bin "$HOME/.volta/bin" "$HOME/.local/bin" $(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1); do
+      if [ -x "$d/node" ]; then export PATH="$d:$PATH"; ok "Node.js を $d で見つけました"; break; fi
+    done
+  fi
   if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
     warn "Node.js が見つかりません。開いたページから「LTS」版をインストールして、もう一度実行してください。"
     open_url "https://nodejs.org/ja"
     die "Node.js が未インストールです"
   fi
-  ok "Node.js $(node -v)"
+  # 入っていても、OSの更新で動かなくなっている場合がある（ライブラリが見つからない等）
+  local v
+  if ! v="$(node -v 2>&1)"; then
+    printf '%s\n' "$v" | head -5
+    warn "Node.js が壊れています（macOSの更新後によく起こります）。開いたページから「LTS」版を入れ直してください。"
+    open_url "https://nodejs.org/ja"
+    die "Node.js が動きません: $(printf '%s' "$v" | head -1)"
+  fi
+  local major="${v#v}"; major="${major%%.*}"
+  if [ "${major:-0}" -lt 18 ] 2>/dev/null; then
+    open_url "https://nodejs.org/ja"
+    die "Node.js $v は古すぎます。開いたページから「LTS」版をインストールしてください"
+  fi
+  ok "Node.js $v（$(command -v node)）"
 }
 
 # 最新コードを取得して入れ替える（.env・部品・旧データは引き継ぐ）
@@ -137,8 +159,17 @@ ensure_env() {
 
 install_deps() {
   say "部品をインストール（初回は数分）"
-  if npm run install:all --silent >"$APP_DIR/.install.log" 2>&1; then ok "インストール完了"
+  if npm run install:all --silent >"$APP_DIR/.install.log" 2>&1; then ok "インストール完了"; return 0; fi
+  # OSやNode.jsの更新後は、古い部品が合わなくなることがある → 消して入れ直す
+  warn "インストールに失敗したため、部品を消して入れ直します"
+  clean_deps
+  if npm run install:all --silent >"$APP_DIR/.install.log" 2>&1; then ok "インストール完了（入れ直し）"
   else tail -20 "$APP_DIR/.install.log"; die "インストールに失敗しました（上のメッセージを確認）"; fi
+}
+
+clean_deps() {
+  rm -rf "$APP_DIR/node_modules" "$APP_DIR/server/node_modules" "$APP_DIR/client/node_modules"
+  npm cache verify >/dev/null 2>&1 || true
 }
 
 prefetch_fg() {
@@ -150,8 +181,53 @@ prefetch_fg() {
 }
 
 build_client() {
-  npm --prefix client run --silent build >"$APP_DIR/.build.log" 2>&1 || { tail -20 "$APP_DIR/.build.log"; die "画面のビルドに失敗しました"; }
-  ok "画面を準備しました"
+  if npm --prefix client run --silent build >"$APP_DIR/.build.log" 2>&1; then ok "画面を準備しました"; return 0; fi
+  # 画面の部品（esbuild 等）がOS・CPUの種類と合わなくなった場合 → 入れ直して再試行
+  warn "画面の準備に失敗したため、画面の部品を入れ直します"
+  rm -rf "$APP_DIR/client/node_modules"
+  if npm --prefix client install --silent >>"$APP_DIR/.build.log" 2>&1 && npm --prefix client run --silent build >>"$APP_DIR/.build.log" 2>&1; then
+    ok "画面を準備しました（入れ直し）"
+  else
+    tail -20 "$APP_DIR/.build.log"; die "画面のビルドに失敗しました"
+  fi
+}
+
+# ポート（既定4000）が別のアプリに使われていたら空いている番号に切り替える
+pick_port() {
+  healthy && return 0
+  lsof -ti "tcp:$PORT" >/dev/null 2>&1 || return 0
+  local p
+  for p in 4100 4200 4300 4400 4500; do
+    if ! lsof -ti "tcp:$p" >/dev/null 2>&1; then warn "ポート $PORT は別のアプリが使用中のため、$p を使います"; PORT="$p"; return 0; fi
+  done
+  die "ポート $PORT は別のアプリが使用中です（そのアプリを閉じてください）"
+}
+
+# 診断ファイル（APIキーなどの値は含めない）
+write_diagnostics() {
+  [ -n "$DIAG_WRITTEN" ] && return 0
+  DIAG_WRITTEN=1
+  local f="$HOME/Desktop/ポスティング診断.txt"
+  [ -d "$HOME/Desktop" ] || f="$HOME/ポスティング診断.txt"
+  {
+    echo "=== ポスティング 診断 $(date '+%Y-%m-%d %H:%M:%S') ==="
+    echo "エラー: ${1:-なし}"
+    echo "macOS: $(sw_vers -productVersion 2>/dev/null) ($(sw_vers -buildVersion 2>/dev/null)) / CPU: $(uname -m)"
+    echo "node: $(command -v node 2>/dev/null) $(node -v 2>&1 | head -1)"
+    echo "npm: $(npm -v 2>&1 | head -1)"
+    echo "アプリ: $APP_DIR $( [ -d "$APP_DIR" ] && echo あり || echo なし ) / 部品: $( [ -d "$APP_DIR/server/node_modules" ] && echo あり || echo なし ) / 画面: $( [ -f "$APP_DIR/client/dist/index.html" ] && echo あり || echo なし )"
+    if [ -f "$APP_DIR/.env" ]; then
+      echo ".env: あり（設定済みのキー: $(grep -E '^[A-Z_]+=.+' "$APP_DIR/.env" | cut -d= -f1 | tr '\n' ' ')）"
+    else echo ".env: なし"; fi
+    echo "ポート $PORT: $(lsof -ti "tcp:$PORT" 2>/dev/null | head -1 | xargs -I{} ps -o comm= -p {} 2>/dev/null || echo 空き)"
+    echo "自動起動: $( [ -f "$PLIST" ] && echo 登録済み || echo 未登録 )"
+    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E 'state =|last exit code|pid =' | sed 's/^/  /'
+    for log in "$APP_DIR/.install.log" "$APP_DIR/.build.log" "$LOG_DIR/posting-sys.log"; do
+      [ -f "$log" ] || continue
+      echo; echo "--- $(basename "$log")（最後の40行）---"; tail -40 "$log"
+    done
+  } 2>&1 | sed -E 's/(appId=|key=|KEY=|_ID=)[^&" ]+/\1****/g; s/AIza[0-9A-Za-z_-]{20,}/AIza****/g; s/sk-ant-[0-9A-Za-z_-]+/sk-ant-****/g' > "$f"
+  printf '\n  \033[1m診断ファイルを作りました: %s\033[0m\n  このファイルを開発者に送ってください（APIキーは伏せてあります）\n' "$f"
 }
 
 wait_and_open() {
@@ -176,26 +252,77 @@ interactive_mode() {
   if autostart_installed && command -v launchctl >/dev/null 2>&1; then
     # 自動起動（バックグラウンド）を使っている場合は、それを再起動して新しいコードを反映
     launchctl kickstart -k "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || launchctl start "$LABEL" 2>/dev/null
-    if wait_and_open; then ok "バックグラウンドのアプリを再起動して開きました（このウィンドウは閉じてOK）"
-    else warn "アプリの応答がありません。ログ: $LOG_DIR/posting-sys.log"; fi
-    pause
-    return 0
+    if wait_and_open; then ok "バックグラウンドのアプリを再起動して開きました（このウィンドウは閉じてOK）"; pause; return 0; fi
+    # macOSの更新後などで自動起動が動かない → 登録し直して再挑戦
+    warn "バックグラウンドのアプリが応答しないため、自動起動を登録し直します"
+    if register_autostart "$(autostart_open_browser)" && wait_and_open; then ok "自動起動を登録し直して開きました（このウィンドウは閉じてOK）"; pause; return 0; fi
+    # それでもだめなら、このウィンドウで起動する（エラーがあれば画面に出る）
+    warn "自動起動が動かないため、このウィンドウで起動します（システム設定 → 一般 → ログイン項目 で bash／ポスティングが許可されているか確認してください）"
+    write_diagnostics "自動起動が応答しません"
+    launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1
+    sleep 1
   fi
   # すでにこのアプリが動いていれば止めてから起動し直す
   if healthy; then
     lsof -ti "tcp:$PORT" 2>/dev/null | xargs kill 2>/dev/null; sleep 1
     ok "起動中だった古いアプリを停止しました"
-  elif lsof -ti "tcp:$PORT" >/dev/null 2>&1; then
-    die "ポート $PORT は別のアプリが使用中です（PORT=4100 などで変更できます）"
   fi
+  pick_port
   ( wait_and_open ) &
   printf '\n  \033[1m🌐 http://localhost:%s をブラウザで開きます。止めるときは Ctrl + C\033[0m\n\n' "$PORT"
-  PORT="$PORT" npm --prefix server start
+  PORT="$PORT" npm --prefix server start || die "アプリが止まりました（上のエラーを確認してください）"
+}
+
+# ---------- 修復（--repair）----------
+repair_mode() {
+  banner
+  say "修復を開始します"
+  local had_auto=0 ob=1
+  if autostart_installed && command -v launchctl >/dev/null 2>&1; then
+    had_auto=1; ob="$(autostart_open_browser)"
+    launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1
+    ok "自動起動を一時停止しました"
+  fi
+  if healthy; then lsof -ti "tcp:$PORT" 2>/dev/null | xargs kill 2>/dev/null; sleep 1; ok "起動中のアプリを停止しました"; fi
+  check_node
+  update_code
+  self_update
+  ensure_shortcut
+  # ダウンロードしたファイルの「隔離」属性を外す（開けなくなるのを防ぐ）
+  xattr -dr com.apple.quarantine "$APP_DIR" 2>/dev/null
+  [ -f "$HOME/Desktop/ポスティング起動.command" ] && xattr -d com.apple.quarantine "$HOME/Desktop/ポスティング起動.command" 2>/dev/null
+  chmod +x "$APP_DIR/start-mac.command" "$HOME/Desktop/ポスティング起動.command" 2>/dev/null
+  ensure_env
+  say "部品を入れ直し（数分かかります）"
+  clean_deps
+  install_deps
+  build_client
+  if [ "$had_auto" = 1 ]; then
+    say "自動起動を登録し直し"
+    if register_autostart "$ob" && wait_and_open; then
+      ok "修復が終わりました: http://localhost:$PORT（このウィンドウは閉じてOK）"; pause; return 0
+    fi
+    warn "自動起動が動かないため、このウィンドウで起動します"
+    write_diagnostics "修復後も自動起動が応答しません"
+    launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1; sleep 1
+  fi
+  pick_port
+  ok "修復が終わりました。起動します"
+  ( wait_and_open ) &
+  printf '\n  \033[1m🌐 http://localhost:%s をブラウザで開きます。止めるときは Ctrl + C\033[0m\n\n' "$PORT"
+  PORT="$PORT" npm --prefix server start || die "アプリが止まりました（上のエラーを確認してください）"
 }
 
 # ---------- 自動起動から呼ばれる（launchd）----------
 service_mode() {
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') 自動起動 ==="
+  # Node.js の場所が変わっていても見つけられるように（macOS・Homebrew の更新対策）
+  local nd
+  for nd in /usr/local/bin /opt/homebrew/bin "$HOME/.volta/bin" $(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1); do
+    [ -x "$nd/node" ] && case ":$PATH:" in *":$nd:"*) ;; *) PATH="$PATH:$nd" ;; esac
+  done
+  export PATH
+  command -v node >/dev/null 2>&1 || { echo "✗ Node.js が見つかりません。ダブルクリックで「ポスティング起動」を開いてください"; exit 1; }
   # ログイン直後はネットワークの準備に少し時間がかかることがある
   local i last now
   # （応答の内容は問わず、つながれば次へ。-f を付けるとエラー応答で失敗扱いになるため付けない）
@@ -223,20 +350,9 @@ service_mode() {
 }
 
 # ---------- 自動起動の登録・解除・状態 ----------
-install_autostart() {
-  local open_browser=1 node_dir
-  [ "${1:-}" = "--no-browser" ] && open_browser=0
-  banner
-  command -v launchctl >/dev/null 2>&1 || die "この機能は Mac 専用です（launchctl が見つかりません）"
-  check_node
-  update_code
-  self_update
-  ensure_env
-  install_deps
-  prefetch_fg
-  build_client
-
-  say "Macログイン時の自動起動を登録"
+# LaunchAgent（ログイン時の自動起動）を作って登録する
+register_autostart() {
+  local open_browser="${1:-1}" node_dir
   node_dir="$(dirname "$(command -v node)")"
   mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
   # 登録済みなら一度解除し、ダブルクリックで起動中のアプリがあれば止める（自動起動側に切り替える）
@@ -272,9 +388,31 @@ install_autostart() {
 </dict>
 </plist>
 PLIST
-  plutil -lint "$PLIST" >/dev/null 2>&1 || die "設定ファイルの作成に失敗しました: $PLIST"
+  plutil -lint "$PLIST" >/dev/null 2>&1 || return 1
   launchctl bootout "gui/$(id -u)" "$PLIST" >/dev/null 2>&1
-  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" 2>/dev/null
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" 2>/dev/null || return 1
+}
+
+# 登録済みの自動起動の「ブラウザを開くか」を引き継ぐ
+autostart_open_browser() {
+  if grep -A1 'OPEN_BROWSER' "$PLIST" 2>/dev/null | grep -q '<string>0</string>'; then echo 0; else echo 1; fi
+}
+
+install_autostart() {
+  local open_browser=1
+  [ "${1:-}" = "--no-browser" ] && open_browser=0
+  banner
+  command -v launchctl >/dev/null 2>&1 || die "この機能は Mac 専用です（launchctl が見つかりません）"
+  check_node
+  update_code
+  self_update
+  ensure_env
+  install_deps
+  prefetch_fg
+  build_client
+
+  say "Macログイン時の自動起動を登録"
+  register_autostart "$open_browser" || die "自動起動を登録できませんでした（システム設定 → 一般 → ログイン項目 で許可されているか確認してください）"
   ok "登録しました（次回から Mac にログインすると自動で起動します）"
   say "今すぐ起動します"
   if wait_and_open; then ok "起動しました: http://localhost:$PORT"
