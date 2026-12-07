@@ -66,6 +66,9 @@ export function titleFor({ storeName, projectName, copies }) {
 export async function buildAreaWorkbook(p) {
   const rate = Number(p.coverRate) > 0 && Number(p.coverRate) <= 1 ? Number(p.coverRate) : DISTRIBUTION_RATE;
   const rows = (p.rows || []).filter((r) => r && r.households != null);
+  const ngRows = (p.ngList?.rows || []).filter((r) => r && r.households != null);
+  // ポスティングのエリアが無く、新聞折込の一覧だけある → 新聞折込のシートだけのファイル
+  if (!rows.length && ngRows.length) return buildNgOnlyWorkbook(p);
   if (!rows.length) throw new Error('出力するエリアがありません');
 
   const totalCopies = rows.reduce((s, r) => s + distributionFor(r.households, rate), 0);
@@ -161,11 +164,102 @@ export async function buildAreaWorkbook(p) {
     ws.addImage(id, { tl: { col: 6, row: head }, ext: { width: w, height: Math.round(w * ratio) } });
   }
 
+  const ngSheet = ngRows.length ? addNgSheet(wb, { ...p.ngList, rows: ngRows }, { storeName: p.storeName, projectName: p.projectName }) : null;
   const reportSheet = p.report ? addReportSheet(wb, p.report, { title, totalCopies, rate }) : null;
   const customerSheet = p.customerReport ? addCustomerReportSheet(wb, p.customerReport, { title, rate }) : null;
 
   const buffer = fixDrawingAnchors(Buffer.from(await wb.xlsx.writeBuffer()));
-  return { buffer, title, sheetName: ws.name, reportSheetName: reportSheet?.name || null, customerSheetName: customerSheet?.name || null, totalCopies, copies };
+  return { buffer, title, sheetName: ws.name, ngSheetName: ngSheet?.name || null, reportSheetName: reportSheet?.name || null, customerSheetName: customerSheet?.name || null, totalCopies, copies };
+}
+
+// ======================================================================
+// 新聞折込（ポスティング不可）の町丁目一覧
+// ng: { rows:[{pref, city, town, code, households, distanceKm, note}], subscriptionRate (0〜1|null), venue }
+// ======================================================================
+export const NG_SHEET_NAME = '新聞折込（ポスティング不可）';
+
+export function addNgSheet(wb, ng = {}, ctx = {}) {
+  const rows = ng.rows || [];
+  const ws = wb.addWorksheet(NG_SHEET_NAME, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  ws.columns = [
+    { width: 2 }, { width: 5 }, { width: 10 }, { width: 16 }, { width: 20 }, { width: 14 },
+    { width: 10 }, { width: 12 }, { width: 11 }, { width: 34 },
+  ];
+  const set = (addr, value, st = {}) => {
+    const c = ws.getCell(addr);
+    c.value = value;
+    c.font = { ...FONT, ...(st.font || {}) };
+    c.alignment = { vertical: 'middle', ...(st.alignment || {}) };
+    if (st.numFmt) c.numFmt = st.numFmt;
+    if (st.border) c.border = BORDER;
+    if (st.fill) c.fill = HEADER_FILL;
+    return c;
+  };
+  const head = ['新聞折込エリア（ポスティング不可）', ctx.storeName ? (/様$/.test(ctx.storeName) ? ctx.storeName : `${ctx.storeName}様`) : '', ctx.projectName || ''].filter(Boolean).join('　');
+  ws.mergeCells('B1:F1');
+  set('B1', head, { font: { bold: true, size: 13 } });
+  ws.getRow(1).height = 22;
+  // 購読率（入力すると目安部数が計算される）
+  const rate = Number(ng.subscriptionRate);
+  set('G2', '購読率：', { alignment: { horizontal: 'right' } });
+  set('H2', rate > 0 && rate <= 1 ? rate : null, { numFmt: '0%', alignment: { horizontal: 'center' }, border: true });
+  set('I2', '← 新聞の購読率を入れると目安部数を計算（目安）', { font: { size: 9, color: { argb: 'FF7F7F7F' } } });
+  if (ng.venue) set('B2', `会場：${ng.venue}`, { font: { size: 10 } });
+  set('B3', `${rows.length}町丁目`, { font: { size: 10, color: { argb: 'FF595959' } } });
+
+  const H = 4, first = H + 1, last = first + rows.length - 1, totalRow = last + 1;
+  ws.getRow(H).height = 30;
+  [['B', 'No'], ['C', '都道府県'], ['D', '市区町村'], ['E', '町丁目名'], ['F', '町丁目コード'], ['G', '世帯数'], ['H', '新聞折込\n目安部数'], ['I', '会場から\n(km)'], ['J', '理由メモ']]
+    .forEach(([col, v]) => set(`${col}${H}`, v, { border: true, fill: true, alignment: { horizontal: 'center', wrapText: true } }));
+  rows.forEach((r, i) => {
+    const n = first + i;
+    set(`B${n}`, i + 1, { border: true, alignment: { horizontal: 'center' } });
+    set(`C${n}`, r.pref || '', { border: true });
+    set(`D${n}`, cityLabel(r.city), { border: true });
+    set(`E${n}`, townLabel(r.town), { border: true });
+    set(`F${n}`, r.code ? String(r.code) : '', { border: true });
+    set(`G${n}`, r.households, { border: true, numFmt: '#,##0' });
+    const est = rate > 0 ? Math.floor((r.households * rate) / 10 + 1e-9) * 10 : '';
+    set(`H${n}`, { formula: `IF($H$2="","",ROUNDDOWN(G${n}*$H$2,-1))`, result: est }, { border: true, numFmt: '#,##0' });
+    set(`I${n}`, Number.isFinite(+r.distanceKm) && r.distanceKm !== null && r.distanceKm !== '' ? +r.distanceKm : null, { border: true, numFmt: '0.0' });
+    set(`J${n}`, r.note || '', { border: true, alignment: { wrapText: true } });
+  });
+  const hh = rows.reduce((a, r) => a + (r.households || 0), 0);
+  const estTotal = rate > 0 ? rows.reduce((a, r) => a + Math.floor((r.households * rate) / 10 + 1e-9) * 10, 0) : '';
+  set(`E${totalRow}`, '合計', { alignment: { horizontal: 'right' }, font: { bold: true } });
+  set(`G${totalRow}`, { formula: `SUM(G${first}:G${last})`, result: hh }, { numFmt: '#,##0', font: { bold: true } });
+  set(`H${totalRow}`, { formula: `IF($H$2="","",SUM(H${first}:H${last}))`, result: estTotal }, { numFmt: '#,##0', font: { bold: true } });
+  ws.pageSetup.printArea = `A1:J${totalRow}`;
+  ws.autoFilter = `B${H}:J${last}`;
+
+  // 新聞折込のシートだけのファイルでは、地図をこのシートの右に貼る
+  if (ctx.mapImage) {
+    const m = String(ctx.mapImage).match(/^data:image\/(png|jpeg);base64,(.+)$/);
+    if (m) {
+      const id = wb.addImage({ base64: m[2], extension: m[1] === 'jpeg' ? 'jpeg' : 'png' });
+      const ratio = ctx.mapSize?.width ? ctx.mapSize.height / ctx.mapSize.width : 809 / 1001;
+      ws.addImage(id, { tl: { col: 10.3, row: 3 }, ext: { width: 900, height: Math.round(900 * ratio) } });
+    }
+  }
+  return ws;
+}
+
+async function buildNgOnlyWorkbook(p) {
+  const rows = (p.ngList.rows || []).filter((r) => r && r.households != null);
+  const parts = ['【新聞折込エリア】'];
+  if (p.storeName) parts.push(/様$/.test(p.storeName) ? p.storeName : `${p.storeName}様`);
+  if (p.projectName) parts.push(p.projectName);
+  parts.push(`${rows.length}町丁目`);
+  const title = parts.join('_');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'posting-sys';
+  wb.created = new Date();
+  const ws = addNgSheet(wb, { ...p.ngList, rows }, { storeName: p.storeName, projectName: p.projectName, mapImage: p.mapImage, mapSize: p.mapSize });
+  const buffer = fixDrawingAnchors(Buffer.from(await wb.xlsx.writeBuffer()));
+  return { buffer, title, sheetName: ws.name, ngSheetName: ws.name, reportSheetName: null, customerSheetName: null, totalCopies: 0, copies: 0 };
 }
 
 // ======================================================================

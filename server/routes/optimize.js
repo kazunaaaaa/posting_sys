@@ -36,7 +36,8 @@ router.post('/area', async (req, res) => {
     // 候補の範囲（目標の約3倍の部数が入る半径）
     const sorted = towns.filter((t) => t.distribution > 0).map((t) => ({ t, d: distKm(p, t.center) })).sort((a, b) => a.d - b.d);
     let cum = 0, radius = sorted[sorted.length - 1]?.d || 3;
-    for (const x of sorted) { cum += x.t.distribution; if (cum >= targetCopies * 3) { radius = x.d; break; } }
+    const exSet = new Set(excludeCodes); // 新聞折込など除外する町丁目の部数は数えない
+    for (const x of sorted) { if (exSet.has(x.t.code)) continue; cum += x.t.distribution; if (cum >= targetCopies * 3) { radius = x.d; break; } }
     radius = Math.min(Math.max(radius + 0.5, 1.5), 10);
     const near = sorted.filter((x) => x.d <= radius + 0.5).map((x) => x.t);
 

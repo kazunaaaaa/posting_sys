@@ -2,6 +2,8 @@
 // 選択エリア=オレンジ、未選択の境界=青い細線、円=赤
 export const COLORS = {
   selFill: '#f97316',
+  ngFill: '#3b82f6',
+  ngStroke: '#1e3a8a',
   selStroke: '#ea580c',
   baseStroke: '#2a89b8',
   circle: '#ef1c1c',

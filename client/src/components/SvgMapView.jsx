@@ -69,7 +69,7 @@ export default function SvgMapView({
           );
         })}
         {polygons.map((p) => {
-          const isSel = p.selected;
+          const isSel = p.selected || p.ng;
           const c = p.center ? project(p.center.lng, p.center.lat) : null;
           return (
             <g key={'pg-' + p.code} onClick={() => onToggle(p.code)} style={{ cursor: 'pointer' }}
@@ -77,9 +77,9 @@ export default function SvgMapView({
               {p.rings.map((ring, i) => (
                 <polygon key={i}
                   points={ring.map(([lng, lat]) => { const s = project(lng, lat); return `${s.x},${s.y}`; }).join(' ')}
-                  fill={p.score != null ? scoreColor(p.score) : COLORS.selFill}
+                  fill={p.ng ? COLORS.ngFill : p.score != null ? scoreColor(p.score) : COLORS.selFill}
                   fillOpacity={isSel ? (p.score != null ? 0.55 : 0.45) : 0.03}
-                  stroke={p.best ? '#1d4ed8' : isSel ? COLORS.selStroke : COLORS.baseStroke}
+                  stroke={p.ng ? COLORS.ngStroke : p.best ? '#1d4ed8' : isSel ? COLORS.selStroke : COLORS.baseStroke}
                   strokeOpacity={isSel || p.best ? 1 : 0.7}
                   strokeWidth={p.best ? 4 : isSel ? 2 : polygons.length > 60 ? 0.6 : 1} />
               ))}

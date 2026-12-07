@@ -131,9 +131,19 @@ export function buildOptimalArea({ towns, pin, targetCopies, targets = {}, barri
     t.cost = Math.max(0.05, t.d) * (1 + c.weight) / ti ** 0.6 / fi ** 1.5 / ci ** 0.7;
   }
 
-  const adj = buildAdjacency(cands);
-  // 出発点: ピンを含む町丁目、なければ最も近い町丁目
-  const start = cands.find((t) => (t.polygons ?? [t.polygon]).some((r) => pointInPolygon(pin.lng, pin.lat, r))) || cands[0];
+  // 除外する町丁目（新聞折込など）も隣接の計算には使う（その外周を知るため）
+  const exTowns = towns.filter((t) => excluded.has(t.code) && t.center && (t.polygon || t.polygons));
+  const adj = buildAdjacency(exTowns.length ? [...cands, ...exTowns] : cands);
+  const contains = (t) => (t.polygons ?? [t.polygon]).some((r) => r && pointInPolygon(pin.lng, pin.lat, r));
+  // ピンが除外エリア（新聞折込）の中にあるときは、除外エリアの外周に接する町丁目から外側へ広げる（ドーナツ状）
+  const ring = new Set();
+  if (exTowns.length && exTowns.some(contains)) {
+    for (const e of exTowns) for (const n of adj.get(e.code) || []) if (byCode.has(n)) ring.add(n);
+  }
+  // 出発点: ピンを含む町丁目（外周から広げるときは外周で最も優先度の高い町丁目）、なければ最も近い町丁目
+  const start = ring.size
+    ? [...ring].map((c) => byCode.get(c)).sort((a, b) => a.cost - b.cost)[0]
+    : cands.find(contains) || cands[0];
 
   const inRegion = new Set([start.code]);
   const order = [start];
@@ -143,6 +153,7 @@ export function buildOptimalArea({ towns, pin, targetCopies, targets = {}, barri
     for (const n of adj.get(code) || []) if (!inRegion.has(n) && byCode.has(n)) frontier.set(n, byCode.get(n));
   };
   addNeighbors(start.code);
+  for (const c of ring) if (c !== start.code) frontier.set(c, byCode.get(c));
   let islands = 0;
 
   while (sum < target) {
@@ -204,6 +215,7 @@ export function buildOptimalArea({ towns, pin, targetCopies, targets = {}, barri
     targetTotal,
     incomeIndex,
     incomePref: incomePref || null,
+    aroundExcluded: ring.size > 0,
     customersInArea: customers ? +order.reduce((s, t) => s + (customers[t.code] || 0), 0).toFixed(1) : null,
     islands,
     skippedByBarrier,

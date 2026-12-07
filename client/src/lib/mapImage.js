@@ -129,11 +129,11 @@ async function drawBaseMap(ctx, cx, cy, zf) {
  * @param {string} [p.pinLabel] 店名など
  * @param {(name:string)=>string} [p.labelOf]
  */
-export async function buildMapImage({ areas, circles = [], pin = null, pinLabel = '', labelOf = townLabel, competitors = [], competitorLabel = '競合', customers = [], removedAreas = [], fitPoints = [] }) {
+export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = null, pinLabel = '', labelOf = townLabel, competitors = [], competitorLabel = '競合', customers = [], removedAreas = [], fitPoints = [] }) {
   // removedAreas: 前回配布して今回外した町丁目（灰色の破線）。fitPoints: 表示範囲に含めたい点（顧客の分布など）
   // 表示範囲は選択エリア（とピン）に合わせる。円は範囲外にはみ出してもよい（エリアをできるだけ大きく写す）
   const pts = [];
-  for (const a of areas) for (const ring of a.rings) for (const [lng, lat] of ring) pts.push({ lat, lng });
+  for (const a of [...areas, ...ngAreas]) for (const ring of a.rings) for (const [lng, lat] of ring) pts.push({ lat, lng });
   if (!pts.length) {
     for (const c of circles) {
       const dLat = c.radiusKm / 111.32, dLng = c.radiusKm / (111.32 * Math.cos((c.lat * Math.PI) / 180));
@@ -180,6 +180,17 @@ export async function buildMapImage({ areas, circles = [], pin = null, pinLabel 
     ctx.setLineDash([5 * SCALE, 4 * SCALE]); ctx.lineWidth = 1.4 * SCALE; ctx.strokeStyle = '#444'; ctx.stroke(); ctx.setLineDash([]);
   }
 
+  // 新聞折込（ポスティング不可）の町丁目（青）
+  for (const a of ngAreas) {
+    ctx.beginPath();
+    for (const ring of a.rings) {
+      ring.forEach(([lng, lat], i) => { const p = project(lat, lng); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+      ctx.closePath();
+    }
+    ctx.fillStyle = 'rgba(59,130,246,0.40)'; ctx.fill('evenodd');
+    ctx.lineWidth = 1.4 * SCALE; ctx.strokeStyle = '#1e3a8a'; ctx.stroke();
+  }
+
   // 選択エリア（塗り＋境界）
   for (const a of areas) {
     ctx.beginPath();
@@ -206,7 +217,7 @@ export async function buildMapImage({ areas, circles = [], pin = null, pinLabel 
   }
 
   // 町名ラベル（区画の幅に収まる大きさで、区画の中心に）
-  for (const a of areas) {
+  for (const a of [...areas, ...ngAreas]) {
     if (!a.center) continue;
     let minX = Infinity, maxX = -Infinity;
     for (const ring of a.rings) for (const [lng, lat] of ring) { const q = project(lat, lng); minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); }
@@ -260,7 +271,9 @@ export async function buildMapImage({ areas, circles = [], pin = null, pinLabel 
   ctx.restore();
 
   // 凡例（下端の帯。地図に重ならない）
-  const legend = [{ type: 'area', text: '配布エリア' }];
+  const legend = [];
+  if (areas.length) legend.push({ type: 'area', text: ngAreas.length ? 'ポスティング' : '配布エリア' });
+  if (ngAreas.length) legend.push({ type: 'ng', text: `新聞折込（${ngAreas.length}町丁目）` });
   if (removedAreas.length) legend.push({ type: 'removed', text: `前回から除外（${removedAreas.length}）` });
   if (circles.length) legend.push({ type: 'circle', text: '半径' });
   if (compShown) legend.push({ type: 'comp', text: `${competitorLabel}（${compShown}件）` });
@@ -287,7 +300,10 @@ function drawLegendBar(ctx, items, note) {
   let x = 10 * SCALE;
   const icon = 16 * SCALE, gap = 6 * SCALE;
   for (const it of items) {
-    if (it.type === 'area') {
+    if (it.type === 'ng') {
+      ctx.fillStyle = 'rgba(59,130,246,0.5)'; ctx.fillRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
+      ctx.lineWidth = 1 * SCALE; ctx.strokeStyle = '#1e3a8a'; ctx.strokeRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
+    } else if (it.type === 'area') {
       ctx.fillStyle = 'rgba(249,115,22,0.5)'; ctx.fillRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
       ctx.lineWidth = 1 * SCALE; ctx.strokeStyle = '#7c2d12'; ctx.strokeRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
     } else if (it.type === 'removed') {

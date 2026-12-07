@@ -76,6 +76,20 @@ const r3 = buildOptimalArea({ towns: g3, pin: cellCenter(3, 4), targetCopies: 10
 ok('目標10,000部の±5%以内', Math.abs(r3.sum - 10000) <= 500, r3.sum);
 
 // 6) ターゲット人数の計算
+// 新聞折込エリア（ピンの周り3×3）を除き、その外側を囲むようにポスティングエリアを作る
+const g5 = grid({ cols: 13, rows: 13 });
+const pin5 = cellCenter(6, 6);
+const ngSet = new Set(g5.filter((t) => Math.abs(t.col - 6) <= 1 && Math.abs(t.row - 6) <= 1).map((t) => t.code));
+const donut = buildOptimalArea({ towns: g5, pin: pin5, targetCopies: 8000, excludeCodes: [...ngSet] });
+const sel5 = g5.filter((t) => donut.codes.includes(t.code));
+ok('新聞折込の町丁目は含めない', !donut.codes.some((c) => ngSet.has(c)));
+ok('外周から広げる（aroundExcluded）', donut.aroundExcluded === true);
+ok('新聞折込エリアの四方を囲む', ['N', 'S', 'E', 'W'].every((d) => sel5.some((t) => (d === 'N' ? t.row > 7 : d === 'S' ? t.row < 5 : d === 'E' ? t.col > 7 : t.col < 5) && Math.abs(t.col - 6) <= 2 && Math.abs(t.row - 6) <= 2)), sel5.map((t) => `${t.col},${t.row}`).join(' '));
+ok('すぐ外側の輪（5×5の外周16区画）を優先', g5.filter((t) => Math.max(Math.abs(t.col - 6), Math.abs(t.row - 6)) === 2).every((t) => donut.codes.includes(t.code)), String(donut.codes.length));
+ok('目標部数に近い', Math.abs(donut.sum - 8000) <= 500, String(donut.sum));
+const plainOut = buildOptimalArea({ towns: g5, pin: cellCenter(0, 0), targetCopies: 3000, excludeCodes: [...ngSet] });
+ok('ピンが除外エリアの外なら通常どおり', plainOut.aroundExcluded === false && plainOut.codes.length > 0);
+
 const bands = [{ min: 0, max: 4, m: 50, f: 50 }, { min: 5, max: 9, m: 60, f: 40 }, { min: 10, max: 14, m: 30, f: 30 }, { min: 85, max: 120, m: 10, f: 30 }];
 ok('6〜15歳: 5〜9歳の4/5 + 10〜14歳', Math.round(countInBands(bands, { ageMin: 6, ageMax: 15 }).target) === 80 + 60, countInBands(bands, { ageMin: 6, ageMax: 15 }).target);
 ok('女性のみ', Math.round(countInBands(bands, { ageMin: 0, ageMax: 14, sex: 'female' }).target) === 120);

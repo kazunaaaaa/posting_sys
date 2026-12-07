@@ -11,6 +11,9 @@ function scoreColor(score) {
 // 未選択の区画もクリックできるよう、塗りはごく薄く残す
 
 function polygonStyle(p) {
+  if (p.ng) {
+    return { strokeColor: COLORS.ngStroke, strokeWeight: 2, strokeOpacity: 0.95, fillColor: COLORS.ngFill, fillOpacity: 0.42, zIndex: 2 };
+  }
   return {
     strokeColor: p.best ? '#1d4ed8' : p.selected ? COLORS.selStroke : COLORS.baseStroke,
     strokeWeight: p.best ? 4 : p.selected ? 2 : 1,
@@ -106,7 +109,7 @@ export default function GoogleMapView({
             ? `世帯 ${d.households.toLocaleString()}<br>配布 ${d.distribution?.toLocaleString()}部`
             : '世帯数: e-Stat接続で取得';
           infoRef.current.setContent(
-            `<div style="font-size:12px;line-height:1.5"><b>${d.fullName || d.label}</b><br>${hh}${d.score != null ? `<br>スコア ${d.score}点` : ''}</div>`
+            `<div style="font-size:12px;line-height:1.5"><b>${d.fullName || d.label}</b>${d.ng ? '<br><span style="color:#1e3a8a;font-weight:700">新聞折込（ポスティング不可）</span>' : ''}<br>${hh}${d.score != null ? `<br>スコア ${d.score}点` : ''}</div>`
           );
           infoRef.current.setPosition({ lat: d.center.lat, lng: d.center.lng });
           infoRef.current.open(map);
@@ -115,7 +118,7 @@ export default function GoogleMapView({
         polyMapRef.current.set(p.code, entry);
       } else {
         const prev = entry.data;
-        if (prev.selected !== p.selected || prev.score !== p.score || prev.best !== p.best) {
+        if (prev.selected !== p.selected || prev.score !== p.score || prev.best !== p.best || prev.ng !== p.ng) {
           entry.poly.setOptions(polygonStyle(p));
         }
         entry.data = p;

@@ -212,3 +212,21 @@ body {
 .custrow b { color: #0f766e; }
 .custrow .chip { margin-left: 6px; }
 .warnbox summary { cursor: pointer; font-weight: 600; }
+.segmented { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0 8px; font-size: 12px; }
+.segmented > span { color: var(--muted); margin-right: 4px; }
+.segmented button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+.segmented button.on { background: #fff7ed; border-color: #f97316; color: #c2410c; font-weight: 700; }
+.segmented button.on.ng { background: #eff6ff; border-color: #3b82f6; color: #1e3a8a; }
+.ngrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; margin: 6px 0; }
+.ngrow input { width: 64px; }
+.ngrow .hint { flex-basis: 100%; margin: 0; }
+.chip.ngchip { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+.ngsum { font-size: 13px; margin: 6px 0; }
+.ngsum b { color: #1e3a8a; font-size: 15px; }
+.nglist { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; }
+.ngitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; padding: 5px 8px; border-bottom: 1px solid var(--line); font-size: 12px; align-items: center; }
+.ngitem:last-child { border-bottom: 0; }
+.ngname { font-weight: 700; color: #1e3a8a; }
+.nghh { color: var(--muted); text-align: right; }
+.ngnote { grid-column: 1; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.ngx { grid-column: 2; border: 0; background: none; color: #999; cursor: pointer; font-size: 14px; }

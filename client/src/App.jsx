@@ -5,6 +5,7 @@ import { pickByCount } from './lib/selectByCount.js';
 import { buildMapImage } from './lib/mapImage.js';
 import { townLabel } from './lib/labels.js';
 import { COLORS } from './lib/colors.js';
+import { buildList, toCsv, toTsv, downloadBlob, copyText } from './lib/listExport.js';
 import { DEFAULT_RATE, withRate, rateFromPercent } from './lib/distribution.js';
 import { decodeText, parseCsv, detectColumns, extractCustomers, aggregate, radiusPercentiles, suggestProfile, customerReportData } from './lib/customers.js';
 
@@ -86,6 +87,17 @@ export default function App() {
   const [pasteReplace, setPasteReplace] = useState(true);   // 今の選択を置き換える
   const [pasteUseHh, setPasteUseHh] = useState(true);       // 貼り付けた世帯数を使う
   const [pasteResult, setPasteResult] = useState(null);
+  const [pasteTarget, setPasteTarget] = useState('post'); // 'post' ポスティング / 'ng' 新聞折込
+
+  // 新聞折込（ポスティング不可）の町丁目
+  const [ngCodes, setNgCodes] = useState([]);
+  const [ngNotes, setNgNotes] = useState({});           // code → 理由メモ
+  const [clickMode, setClickMode] = useState('post');   // 地図クリック: 'post' ポスティング / 'ng' 新聞折込
+  const [ngKm, setNgKm] = useState('1');
+  const [subRatePct, setSubRatePct] = useState('');     // 新聞の購読率（目安部数の計算用）
+  const [ngMsg, setNgMsg] = useState('');
+  const [listKind, setListKind] = useState('ng');       // 書き出す一覧: ng / post / all
+  const [listMsg, setListMsg] = useState('');
 
   // 顧客データ（CSV）。ブラウザのメモリ内だけに保持（保存しない）
   const [cust, setCust] = useState(null); // { fileName, list, cols, match, stores }
@@ -217,6 +229,9 @@ export default function App() {
     return Object.fromEntries(analysis.scoring.areas.map((a) => [a.code, a.score]));
   }, [analysis]);
   const bestCode = analysis?.scoring?.best?.code;
+  const ngSet = useMemo(() => new Set(ngCodes), [ngCodes]);
+  const subRate = Number(subRatePct) > 0 && Number(subRatePct) <= 100 ? Number(subRatePct) / 100 : null;
+  const ngAreaList = useMemo(() => (mode === 'town' ? ngCodes.map((c) => byCode[c]).filter(Boolean) : []), [mode, ngCodes, byCode]);
   // 顧客の集計（退会者・店舗の絞り込み後）
   const custList = useMemo(() => (cust ? cust.list.filter((c) => !(custOpts.excludeWithdrawn && c.withdrawn) && (!custOpts.store || c.store === custOpts.store)) : []),
     [cust, custOpts.excludeWithdrawn, custOpts.store]);
@@ -228,6 +243,11 @@ export default function App() {
   const businessIcon = businessTypes.find((b) => b.id === businessTypeId)?.icon;
 
   async function toggle(code) {
+    if (mode === 'town' && clickMode === 'ng') { toggleNg(code); return; }
+    if (mode === 'town' && ngSet.has(code)) {
+      setNgMsg('この町丁目は新聞折込（ポスティング不可）に指定されています。ポスティングにするには「📰 新聞折込」の一覧で × を押してください。');
+      return;
+    }
     setAnalysis(null);
     const isSel = selected.includes(code);
     setSelected((prev) => (isSel ? prev.filter((c) => c !== code) : [...prev, code]));
@@ -257,8 +277,87 @@ export default function App() {
 
   function codesInCircle(circle) {
     return areaCenters
-      .filter((a) => distanceMeters(circle.lat, circle.lng, a.lat, a.lng) <= circle.radiusKm * 1000)
+      .filter((a) => !ngSet.has(a.code) && distanceMeters(circle.lat, circle.lng, a.lat, a.lng) <= circle.radiusKm * 1000)
       .map((a) => a.code);
+  }
+
+  // ---- 📰 新聞折込（ポスティング不可）----
+  function addNg(codes) {
+    if (!codes.length) return;
+    const set = new Set(codes);
+    setNgCodes((prev) => Array.from(new Set([...prev, ...codes])));
+    setSelected((prev) => prev.filter((c) => !set.has(c))); // ポスティングの選択からは外す
+    setAnalysis(null);
+  }
+  function removeNg(code) {
+    setNgCodes((prev) => prev.filter((c) => c !== code));
+  }
+  function toggleNg(code) {
+    if (ngSet.has(code)) removeNg(code); else addNg([code]);
+    setNgMsg('');
+  }
+  function clearNg() {
+    setNgCodes([]); setNgNotes({}); setNgMsg('');
+  }
+  // 会場（📍）から ○km 以内の町丁目をまとめて新聞折込に
+  async function ngByDistance() {
+    if (mode !== 'town') return;
+    const p = ensurePin();
+    const km = Number(ngKm);
+    if (!p || !(km > 0)) return;
+    setLoading((l) => ({ ...l, ng: true }));
+    try {
+      setNgMsg('周辺の町丁目を読み込み中…');
+      await loadNearbyTowns(p, Math.max(5, km + 2), 10, new Set());
+      const codes = townAreasRef.current
+        .filter((t) => t.center && distanceMeters(p.lat, p.lng, t.center.lat, t.center.lng) <= km * 1000)
+        .map((t) => t.code);
+      addNg(codes);
+      setCircles((prev) => [...prev.filter((c) => c.tag !== '新聞折込'), { id: uid('circle'), lat: p.lat, lng: p.lng, radiusKm: km, codes: [], drawOnly: true, tag: '新聞折込' }]);
+      setNgMsg(`📍から${km}km以内の ${codes.length}町丁目を新聞折込にしました（地図のクリックで個別に追加・解除できます）`);
+    } catch (e) {
+      setNgMsg(`できませんでした: ${e.message}`);
+    } finally {
+      setLoading((l) => ({ ...l, ng: false }));
+    }
+  }
+
+  // ---- 📤 一覧の書き出し（CSV・コピー・地図画像）----
+  function currentList(kind = listKind) {
+    return buildList({ kind, towns: townAreasRef.current, selected, ngCodes, ngNotes, pin, coverRate: rate, subscriptionRate: subRate });
+  }
+  const LIST_LABEL = { ng: '新聞折込エリア', post: 'ポスティングエリア', all: '配布計画' };
+  function listFileBase(kind) {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    return [LIST_LABEL[kind], storeName, projectName, ymd].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '_');
+  }
+  function downloadListCsv() {
+    const l = currentList();
+    if (!l.count) { setListMsg('対象の町丁目がありません'); return; }
+    downloadBlob(new Blob([toCsv(l)], { type: 'text/csv;charset=utf-8' }), `${listFileBase(listKind)}.csv`);
+    setListMsg(`✅ ${l.count}町丁目のCSVをダウンロードしました`);
+  }
+  async function copyList() {
+    const l = currentList();
+    if (!l.count) { setListMsg('対象の町丁目がありません'); return; }
+    const ok = await copyText(toTsv(l));
+    setListMsg(ok ? `✅ ${l.count}町丁目をコピーしました（Excel・スプレッドシート・メールに貼り付けできます）` : 'コピーできませんでした');
+  }
+  async function downloadMapPng() {
+    const toArea = (a) => ({ rings: a.polygons ?? [a.polygon], center: a.center, name: a.name });
+    const post = listKind === 'ng' ? [] : selectedAreas.filter((a) => !ngSet.has(a.code)).map(toArea);
+    const ng = listKind === 'post' ? [] : ngAreaList.map(toArea);
+    if (!post.length && !ng.length) { setListMsg('対象の町丁目がありません'); return; }
+    setListMsg('地図画像を作成中…');
+    try {
+      // 円は対象に合わせる（新聞折込だけ → 新聞折込の円だけ）
+      const cs = listKind === 'ng' ? circles.filter((c) => c.tag === '新聞折込') : listKind === 'post' ? circles.filter((c) => c.tag !== '新聞折込') : circles;
+      const m = await buildMapImage({ areas: post, ngAreas: ng, circles: cs, pin, pinLabel: storeName, labelOf: townLabel });
+      const blob = await (await fetch(m.dataUrl)).blob();
+      downloadBlob(blob, `${listFileBase(listKind)}_地図.png`);
+      setListMsg(`✅ 地図画像をダウンロードしました${m.baseMap ? '' : '（背景の地図なし: Maps Static API を確認）'}`);
+    } catch (e) { setListMsg(`地図画像を作れませんでした: ${e.message}`); }
   }
 
   // 市区町村モード: コード群の境界をまとめて取得しキャッシュ
@@ -276,7 +375,8 @@ export default function App() {
     } catch { /* noop */ }
   }
 
-  function selectCodes(codes) {
+  function selectCodes(codesIn) {
+    const codes = codesIn.filter((c) => !ngSet.has(c)); // 新聞折込の町丁目はポスティングに選ばない
     if (!codes.length) return;
     setAnalysis(null);
     setSelected((prev) => Array.from(new Set([...prev, ...codes])));
@@ -487,10 +587,14 @@ export default function App() {
       }
       const codes = [...new Set(r.matched.flatMap((m) => m.codes))];
       setAnalysis(null);
-      if (pasteReplace) {
-        setSelected(codes); setCircles([]); setOptResult(null); setBarriers([]);
+      if (pasteTarget === 'ng') {
+        // 新聞折込（ポスティング不可）として指定
+        if (pasteReplace) setNgCodes([]);
+        addNg(codes);
+      } else if (pasteReplace) {
+        setSelected(codes.filter((c) => !ngSet.has(c))); setCircles([]); setOptResult(null); setBarriers([]);
       } else selectCodes(codes);
-      if (pasteAsBase && codes.length) {
+      if (pasteTarget !== 'ng' && pasteAsBase && codes.length) {
         const bc = new Map(townAreasRef.current.map((t) => [t.code, t]));
         setBaseArea({ codes, copies: codes.reduce((s, c) => s + (bc.get(c)?.distribution || 0), 0), label: '貼り付けた表' });
         setReview(null); setReviewMsg('');
@@ -569,11 +673,12 @@ export default function App() {
         pin: p, targetCopies: target, cityCodes: townCitiesRef.current.map((c) => c.code),
         businessTypeId: businessTypeId || null, profile: profilePayload(), incomePref: incomePref || null, coverRate: rate,
         customers: customersPayload(),
+        excludeCodes: ngCodes, // 新聞折込の町丁目は除き、その外側に作る
       });
       if (!r.codes?.length) { setCountMsg('最適エリアを作成できませんでした（候補の町丁目がありません）'); return; }
       setSelected(r.codes);
       // 作成したエリアを囲む円（ピン中心・最も遠い町丁目の中心までの半径）
-      setCircles([autoCircle(p, r.maxDistanceKm, r.codes, 'AI')]);
+      setCircles((prev) => [...prev.filter((c) => c.tag === '新聞折込'), autoCircle(p, r.maxDistanceKm, r.codes, 'AI')]);
       setBarriers(r.barriers || []);
       setOptResult({ ...r, failed: [...failed], center: { ...p } });
       setCountMsg(`🤖 最適エリアを作成しました: 約${target.toLocaleString()}部 → ${r.sum.toLocaleString()}部（${r.codes.length}エリア・半径約${r.maxDistanceKm}km）`);
@@ -594,7 +699,7 @@ export default function App() {
     const loadNearby = (km, limit) => loadNearbyTowns(p, km, limit, failed);
     const compute = () => {
       const sel = new Set(selected);
-      const candidates = townAreasRef.current.filter((t) => !sel.has(t.code));
+      const candidates = townAreasRef.current.filter((t) => !sel.has(t.code) && !ngSet.has(t.code));
       return pickByCount(candidates, p, target);
     };
 
@@ -640,7 +745,7 @@ export default function App() {
 
   // ---- 配布部数表（Excel）ダウンロード ----
   async function downloadAreaTable() {
-    if (!selectedAreas.length) return;
+    if (!selectedAreas.length && !ngAreaList.length) return;
     setLoading((l) => ({ ...l, export: true }));
     setExportMsg('準備中…');
     try {
@@ -658,17 +763,17 @@ export default function App() {
       // AI分析レポート（別シート）: 選択が分析時から変わっていれば分析し直す
       let rep = analysis;
       const sameSet = (a, b) => a && b && a.length === b.length && a.every((c) => b.includes(c));
-      if (!rep || !sameSet(rep.codes, selected)) {
+      if (selectedAreas.length && (!rep || !sameSet(rep.codes, selected))) {
         setExportMsg('AI分析を実行中…（レポート用）');
         try { rep = await runAnalysis(selected); } catch (e) { console.warn('analysis for report failed', e); rep = null; }
       }
-      const report = rep ? buildReport(rep, sameSet(optResult?.codes, selected) ? optResult : null) : null;
+      const report = rep && selectedAreas.length ? buildReport(rep, sameSet(optResult?.codes, selected) ? optResult : null) : null;
 
       // エリア表のターゲット人数・占有率（全年齢・男女ともの場合は意味がないので出さない）
       const tt = rep?.scoring?.totals;
       const prof = rep?.scoring?.targetProfile;
       const allPeople = prof && prof.ageMin === 0 && prof.ageMax >= 120 && prof.sex === 'all';
-      const target = isTown && tt?.target > 0 && !allPeople ? {
+      const target = isTown && selectedAreas.length && tt?.target > 0 && !allPeople ? {
         label: prof?.label,
         people: tt.target,
         share: tt.targetPopulation ? tt.target / tt.targetPopulation : null,
@@ -693,6 +798,7 @@ export default function App() {
         const fitPoints = pin && r90 ? custShown.filter((m) => distKmClient(pin, m) <= r90) : [];
         map = await buildMapImage({
           areas, circles, pin, pinLabel: storeName, labelOf: isTown ? townLabel : (n) => n,
+          ngAreas: ngAreaList.map((a) => ({ rings: a.polygons ?? [a.polygon], center: a.center, name: a.name })),
           competitors: comps, competitorLabel: bt ? `競合：${bt.label}` : '競合',
           customers: custShown, removedAreas, fitPoints,
         });
@@ -704,7 +810,7 @@ export default function App() {
       // 顧客分析レポート（別シート）: 顧客データを読み込んでいるときは必ず付ける（町丁目・距離・年齢層ごとの集計だけ）
       //   傾向と、前回の配布エリアからの削除・追加の根拠（前回エリアが無ければ、今の選択を比較元にした見直し案）
       let customerReport = null;
-      if (isTown && custAgg?.markers.length) {
+      if (isTown && selectedAreas.length && custAgg?.markers.length) {
         let rv = null;
         if (pin) {
           setExportMsg('顧客分布の傾向・削除/追加の根拠を計算中…');
@@ -719,7 +825,19 @@ export default function App() {
         };
       }
 
+      // 新聞折込（ポスティング不可）の一覧シート
+      const ngList = isTown && ngAreaList.length ? {
+        subscriptionRate: subRate,
+        venue: pin ? `${storeName ? storeName + '　' : ''}緯度 ${pin.lat.toFixed(5)} / 経度 ${pin.lng.toFixed(5)}` : storeName || null,
+        rows: [...ngAreaList].sort((a, b) => String(a.code).localeCompare(String(b.code))).map((a) => ({
+          pref: a.pref, city: a.city, town: a.name, code: a.code, households: a.households,
+          distanceKm: pin && a.center ? +(distanceMeters(pin.lat, pin.lng, a.center.lat, a.center.lng) / 1000).toFixed(1) : null,
+          note: ngNotes[a.code] || '',
+        })),
+      } : null;
+
       const { blob, filename } = await api.exportAreaXlsx({
+        ngList,
         report,
         customerReport,
         target,
@@ -736,7 +854,8 @@ export default function App() {
       a.href = url; a.download = filename;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      setExportMsg(`✅ ${filename} をダウンロードしました${[report && '「AI分析レポート」', customerReport && '「顧客分析レポート」'].filter(Boolean).length ? `（シート${[report && '「AI分析レポート」', customerReport && '「顧客分析レポート」'].filter(Boolean).join('・')}付き）` : ''}`
+      const extraSheets = [ngList && selectedAreas.length && '「新聞折込（ポスティング不可）」', report && '「AI分析レポート」', customerReport && '「顧客分析レポート」'].filter(Boolean);
+      setExportMsg(`✅ ${filename} をダウンロードしました${extraSheets.length ? `（シート${extraSheets.join('・')}付き）` : ''}`
         + (!map ? '\n※ 地図画像を作成できませんでした' : !map.baseMap ? `\n※ 背景の地図を取得できなかったため、背景なしの地図を貼り付けました。\n原因: ${map.baseError || '不明'}` : ''));
     } catch (e) {
       setExportMsg(`出力に失敗しました: ${e.message}`);
@@ -779,7 +898,7 @@ export default function App() {
         code: a.code, rings: a.polygons ?? [a.polygon], center: a.center,
         label: townLabel(a.name), fullName: `${a.city}${a.name}`,
         households: a.households, distribution: a.distribution,
-        selected: selected.includes(a.code), score: scoreByCode?.[a.code], best: a.code === bestCode,
+        selected: selected.includes(a.code), score: scoreByCode?.[a.code], best: a.code === bestCode, ng: ngSet.has(a.code),
       }));
     }
     // 市区町村: 選択済みで境界取得済みのものをポリゴン表示
@@ -792,7 +911,7 @@ export default function App() {
         selected: true, score: scoreByCode?.[c], best: c === bestCode,
       };
     }).filter(Boolean);
-  }, [mode, townAreas, prefMunis, selected, boundaryMap, byCode, scoreByCode, bestCode]);
+  }, [mode, townAreas, prefMunis, selected, boundaryMap, byCode, scoreByCode, bestCode, ngSet]);
 
   const mapPoints = useMemo(() => {
     if (mode !== 'municipality') return [];
@@ -878,7 +997,12 @@ export default function App() {
                 <>
                   <textarea className="pastebox" rows={7} value={pasteText} onChange={(e) => setPasteText(e.target.value)}
                     placeholder={'Excelで「都道府県・市区町村・町丁目名・世帯数・配布予定数」の範囲を選んでコピーし、ここに貼り付け\n例）\n坂戸市北峰183-2\n都道府県\t市区町村\t町丁目名\t一般世帯数\t配布予定数\n埼玉県\t坂戸市\t日の出町\t1137\t790'} />
-                  <label className="checkline"><input type="checkbox" checked={pasteReplace} onChange={(e) => setPasteReplace(e.target.checked)} />今の選択を置き換える（外すと追加）</label>
+                  <div className="segmented">
+                    <span>反映先</span>
+                    <button className={pasteTarget === 'post' ? 'on' : ''} onClick={() => setPasteTarget('post')}>🟧 ポスティング</button>
+                    <button className={pasteTarget === 'ng' ? 'on ng' : ''} onClick={() => setPasteTarget('ng')}>🟦 新聞折込（ポスティング不可）</button>
+                  </div>
+                  <label className="checkline"><input type="checkbox" checked={pasteReplace} onChange={(e) => setPasteReplace(e.target.checked)} />今の{pasteTarget === 'ng' ? '新聞折込の指定' : '選択'}を置き換える（外すと追加）</label>
                   <label className="checkline"><input type="checkbox" checked={pasteAsBase} onChange={(e) => setPasteAsBase(e.target.checked)} />この表を「前回の配布エリア」として記録（顧客データでの見直し・レポートの比較元）</label>
                   <label className="checkline"><input type="checkbox" checked={pasteUseHh} onChange={(e) => setPasteUseHh(e.target.checked)} />貼り付けた世帯数を使う（外すと国勢調査の世帯数）</label>
                   <div className="pastebtns">
@@ -903,6 +1027,49 @@ export default function App() {
                   {pasteResult.notes?.map((n, i) => <div key={i} className="hint warn">{n}</div>)}
                   {pasteResult.ok && <div className="hint">反映後も、地図の町丁目をクリック・円で追加／解除して調整できます。</div>}
                 </div>
+              )}
+            </Section>
+          )}
+          {mode === 'town' && (
+            <Section title="📰 新聞折込（ポスティング不可）">
+              <div className="segmented">
+                <span>地図クリック</span>
+                <button className={clickMode === 'post' ? 'on' : ''} onClick={() => setClickMode('post')}>🟧 ポスティングを選ぶ</button>
+                <button className={clickMode === 'ng' ? 'on ng' : ''} onClick={() => setClickMode('ng')}>🟦 新聞折込を指定</button>
+              </div>
+              <div className="ngrow">
+                📍から
+                <input type="number" min="0.1" step="0.1" value={ngKm} onChange={(e) => setNgKm(e.target.value)} />
+                km以内を
+                <button className="chip ngchip" disabled={loading.ng} onClick={ngByDistance}>{loading.ng ? '処理中…' : '新聞折込にする'}</button>
+              </div>
+              <div className="ngrow">
+                購読率
+                <input type="number" min="1" max="100" step="1" value={subRatePct} placeholder="例: 40" onChange={(e) => setSubRatePct(e.target.value)} />
+                %<span className="hint">（新聞折込の目安部数 = 世帯数×購読率。地域の実数は新聞販売店に確認）</span>
+              </div>
+              {ngMsg && <div className="hint">{ngMsg}</div>}
+              {ngAreaList.length > 0 ? (
+                <>
+                  <div className="ngsum">
+                    <b>{ngAreaList.length}</b>町丁目・世帯 <b>{ngAreaList.reduce((s, a) => s + (a.households || 0), 0).toLocaleString()}</b>
+                    {subRate && <>・目安 <b>{ngAreaList.reduce((s, a) => s + Math.floor(((a.households || 0) * subRate) / 10 + 1e-9) * 10, 0).toLocaleString()}</b>部</>}
+                  </div>
+                  <div className="nglist">
+                    {[...ngAreaList].sort((a, b) => String(a.code).localeCompare(String(b.code))).map((a) => (
+                      <div key={a.code} className="ngitem">
+                        <span className="ngname" title={`${a.city}${a.name}`}>{townLabel(a.name)}</span>
+                        <span className="nghh">{a.households?.toLocaleString() ?? '—'}世帯</span>
+                        <input className="ngnote" placeholder="理由メモ" value={ngNotes[a.code] || ''}
+                          onChange={(e) => setNgNotes((n) => ({ ...n, [a.code]: e.target.value }))} />
+                        <button className="ngx" title="新聞折込から外す" onClick={() => removeNg(a.code)}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                  <button className="btn ghost" onClick={clearNg}>新聞折込の指定をすべて解除</button>
+                </>
+              ) : (
+                <div className="hint">ポスティングできない町丁目を青で指定します。指定した町丁目はポスティングに選ばれず、「📍から約○部」「🤖 AIで最適エリアを作成」はその外側にエリアを作ります。一覧は右の「📤 一覧の書き出し」とExcelの別シートで取り出せます。</div>
               )}
             </Section>
           )}
@@ -1094,6 +1261,7 @@ export default function App() {
             <button className="chip" onClick={clearAll}>クリア</button>
             <span className="spacer" />
             <LegendDot color={COLORS.selFill} label="選択エリア" />
+            {ngCodes.length > 0 && <LegendDot color={COLORS.ngFill} label="新聞折込" />}
             <LegendDot color={COLORS.circle} label="円" />
             <LegendDot color="#7c3aed" label="競合" />
             {custMarkers.length > 0 && <LegendDot color="#0d9488" label="顧客" />}
@@ -1216,6 +1384,24 @@ export default function App() {
             {selectedAreas.length > 0 && <button className="linkbtn danger" onClick={clearAll}>すべてのエリアを選択解除</button>}
           </Section>
 
+          {mode === 'town' && (selectedAreas.length > 0 || ngAreaList.length > 0) && (
+            <Section title="📤 一覧の書き出し">
+              <Field label="対象">
+                <select value={listKind} onChange={(e) => { setListKind(e.target.value); setListMsg(''); }}>
+                  <option value="ng">新聞折込（ポスティング不可）{ngAreaList.length ? `・${ngAreaList.length}町丁目` : ''}</option>
+                  <option value="post">ポスティング{selectedAreas.length ? `・${selectedAreas.filter((a) => !ngSet.has(a.code)).length}町丁目` : ''}</option>
+                  <option value="all">両方（区分つき）</option>
+                </select>
+              </Field>
+              <div className="pastebtns">
+                <button className="btn ghost" onClick={downloadListCsv}>CSV</button>
+                <button className="btn ghost" onClick={copyList}>コピー</button>
+                <button className="btn ghost" onClick={downloadMapPng}>地図画像</button>
+              </div>
+              <div className="hint">項目: 都道府県・市区町村・町丁目名・町丁目コード・世帯数・{listKind === 'post' ? '配布予定数' : listKind === 'ng' ? '新聞折込目安部数' : '部数'}・会場からの距離{listKind !== 'post' ? '・理由メモ' : ''}。コピーした表は、この画面の「📋 エリア表を貼り付けて反映」にも貼り戻せます。</div>
+              {listMsg && <div className="hint">{listMsg}</div>}
+            </Section>
+          )}
           <Section title="📥 配布部数表（エリア表）">
             <Field label="店舗名（タイトル・地図のピンに表示）">
               <input value={storeName} placeholder="例: ○○広尾店" onChange={(e) => setStoreName(e.target.value)} />
@@ -1233,7 +1419,7 @@ export default function App() {
             {custAgg?.markers.length > 0 && (
               <label className="checkline"><input type="checkbox" checked={custOpts.inExcel} onChange={(e) => setCustOpts((o) => ({ ...o, inExcel: e.target.checked }))} />地図に顧客の分布（町丁目ごとの人数）を入れる</label>
             )}
-            <button className="btn primary" disabled={!selectedAreas.length || loading.export} onClick={downloadAreaTable}>
+            <button className="btn primary" disabled={(!selectedAreas.length && !ngAreaList.length) || loading.export} onClick={downloadAreaTable}>
               {loading.export ? '作成中…' : '配布部数表ダウンロード（Excel）'}
             </button>
             <div className="hint">市区町村名・町丁目名・世帯数・配布予定数（=ROUNDDOWN(世帯数×カバー率,-1)）と地図を出力します。Googleスプレッドシートでもそのまま開けます。</div>

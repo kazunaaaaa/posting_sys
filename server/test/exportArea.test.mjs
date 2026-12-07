@@ -120,5 +120,25 @@ for (const t of ['■ 結論：顧客分析から絞り込んだ配布エリア'
 }
 eq('customerReport なしなら付けない', (await buildAreaWorkbook({ rows })).customerSheetName, null);
 
+// 新聞折込（ポスティング不可）の一覧シート
+const ngList = { subscriptionRate: 0.4, venue: '坂戸市北峰183-2', rows: [
+  { pref: '埼玉県', city: '坂戸市', town: '泉町二丁目', code: '11239002002', households: 602, distanceKm: 0.4, note: '配布禁止マンション多い' },
+  { pref: '埼玉県', city: '坂戸市', town: '日の出町', code: '11239001001', households: 1137, distanceKm: 0.8, note: '' },
+] };
+const withNg = await buildAreaWorkbook({ rows, ngList, storeName: 'スマイルカーズ坂戸', projectName: 'イベント' });
+eq('新聞折込シート名', withNg.ngSheetName, '新聞折込（ポスティング不可）');
+const wbN = new ExcelJS.Workbook(); await wbN.xlsx.load(withNg.buffer);
+const wsN = wbN.getWorksheet('新聞折込（ポスティング不可）');
+eq('シートの順番（エリア表 → 新聞折込）', wbN.worksheets.map((w) => w.name), [withNg.sheetName, '新聞折込（ポスティング不可）']);
+eq('見出し', ['B4', 'C4', 'D4', 'E4', 'F4', 'G4', 'J4'].map((a) => wsN.getCell(a).value), ['No', '都道府県', '市区町村', '町丁目名', '町丁目コード', '世帯数', '理由メモ']);
+eq('1行目', ['C5', 'D5', 'E5', 'F5', 'G5', 'I5', 'J5'].map((a) => wsN.getCell(a).value), ['埼玉県', '坂戸市', '泉町(2)', '11239002002', 602, 0.4, '配布禁止マンション多い']);
+eq('目安部数の式と値（602×40%→240）', [wsN.getCell('H5').formula, wsN.getCell('H5').result], ['IF($H$2="","",ROUNDDOWN(G5*$H$2,-1))', 240]);
+eq('購読率セル', wsN.getCell('H2').value, 0.4);
+eq('合計', [wsN.getCell('G7').formula, wsN.getCell('G7').result, wsN.getCell('H7').result], ['SUM(G5:G6)', 1739, 690]);
+const ngOnly = await buildAreaWorkbook({ rows: [], ngList: { ...ngList, subscriptionRate: null }, storeName: 'スマイルカーズ坂戸' });
+eq('新聞折込だけでも出力（タイトル）', ngOnly.title, '【新聞折込エリア】_スマイルカーズ坂戸様_2町丁目');
+const wbO = new ExcelJS.Workbook(); await wbO.xlsx.load(ngOnly.buffer);
+eq('新聞折込だけ: シート1枚・購読率なしなら目安は空', [wbO.worksheets.length, wbO.worksheets[0].getCell('H5').result ?? ''], [1, '']);
+
 console.log(`\n${fail === 0 ? '✅ ALL PASS' : '❌ FAIL'}  (${pass} passed, ${fail} failed)`);
 process.exit(fail === 0 ? 0 : 1);
