@@ -230,3 +230,29 @@ body {
 .nghh { color: var(--muted); text-align: right; }
 .ngnote { grid-column: 1; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .ngx { grid-column: 2; border: 0; background: none; color: #999; cursor: pointer; font-size: 14px; }
+.bldpanel h3 { display: flex; justify-content: space-between; align-items: center; }
+.linkbtn { background: none; border: 0; color: #0e7fb5; font-size: 12px; cursor: pointer; padding: 0; }
+.linkbtn:disabled { color: #aaa; cursor: default; }
+.bldrow { display: flex; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; flex-wrap: wrap; }
+.bldrow input:not([type=checkbox]), .bldrow select { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.bldrow input.short, .bldrow.inline input.short { flex: 0 0 90px; }
+.bldrow.inline { display: inline-flex; margin: 0; }
+.bldbtns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.bldbtns label.chip { cursor: pointer; }
+.bldbtns .filebtn { flex: 1; }
+.bldmsg { white-space: pre-line; }
+.bldsum { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 6px 0; }
+.bldsum b { color: #c2410c; font-size: 17px; margin: 0 2px; }
+.bldsum span { color: var(--muted); font-size: 11px; margin-left: 4px; }
+.bldlist { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin: 6px 0; }
+.bldlist.small { max-height: 140px; }
+.blditem { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.blditem:last-child { border-bottom: 0; }
+.blditem.on { background: #fff7ed; }
+.bldname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.bldcopies { color: #c2410c; font-weight: 700; white-space: nowrap; }
+.blddist { color: var(--muted); white-space: nowrap; min-width: 46px; text-align: right; }
+.bldbadge { font-size: 10px; background: #f3f4f6; color: #6b7280; border-radius: 4px; padding: 1px 4px; }
+.refdot { font-size: 10px; color: #fff; border-radius: 4px; padding: 1px 5px; }
+.refdot.competitor { background: #7c3aed; }
+.refdot.reference { background: #16a34a; }

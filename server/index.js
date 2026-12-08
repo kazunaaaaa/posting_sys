@@ -13,13 +13,14 @@ import exportRouter from './routes/export.js';
 import optimizeRouter from './routes/optimize.js';
 import importRouter from './routes/importTable.js';
 import customersRouter from './routes/customers.js';
+import buildingsRouter from './routes/buildings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(cors());
 const jsonParser = express.json({ limit: '2mb' });
 // 配布部数表の出力は地図画像を含むため、専用ルート側で大きめの上限を設定する
-app.use((req, res, next) => ((req.path.startsWith('/api/export') || req.path.startsWith('/api/customers')) ? next() : jsonParser(req, res, next)));
+app.use((req, res, next) => ((req.path.startsWith('/api/export') || req.path.startsWith('/api/customers') || req.path.startsWith('/api/buildings')) ? next() : jsonParser(req, res, next)));
 
 // フロントに公開してよい設定（Maps用キーなど）
 app.get('/api/config', (req, res) => {
@@ -43,6 +44,7 @@ app.use('/api/export', exportRouter);
 app.use('/api/optimize', optimizeRouter);
 app.use('/api/import', importRouter);
 app.use('/api/customers', customersRouter);
+app.use('/api/buildings', buildingsRouter);
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 

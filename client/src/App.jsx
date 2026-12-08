@@ -17,6 +17,8 @@ function distKmClient(a, b) {
 
 const COUNT_OPTIONS = [1000, 2000, 3000, 5000, 10000, 15000, 20000, 30000, 50000, 100000];
 import GoogleMapView from './components/GoogleMapView.jsx';
+import BuildingsPanel, { loadBldState, saveBldState } from './components/BuildingsPanel.jsx';
+import { distM, fmtDist, parseRadii } from './lib/buildings.js';
 import SvgMapView from './components/SvgMapView.jsx';
 
 export default function App() {
@@ -98,6 +100,10 @@ export default function App() {
   const [ngMsg, setNgMsg] = useState('');
   const [listKind, setListKind] = useState('ng');       // 書き出す一覧: ng / post / all
   const [listMsg, setListMsg] = useState('');
+
+  // 🏢 建物（棟）単位の配布。物件情報だけなのでブラウザに自動保存する
+  const [bld, setBld] = useState(loadBldState);
+  useEffect(() => { saveBldState(bld); }, [bld]);
 
   // 顧客データ（CSV）。ブラウザのメモリ内だけに保持（保存しない）
   const [cust, setCust] = useState(null); // { fileName, list, cols, match, stores }
@@ -193,6 +199,16 @@ export default function App() {
     setOptResult(null); // 作成時の部数と合わなくなるため
   }, [rate]);
 
+  // 建物配布: 中心（📍）からの距離の円
+  const bldRadiiKey = bld.open ? parseRadii(bld.radii).join(',') : '';
+  useEffect(() => {
+    const radii = bldRadiiKey ? bldRadiiKey.split(',').map(Number) : [];
+    setCircles((prev) => [
+      ...prev.filter((c) => c.tag !== '距離'),
+      ...(pin ? radii.map((m) => ({ id: `dist-${m}`, lat: pin.lat, lng: pin.lng, radiusKm: m / 1000, codes: [], drawOnly: true, tag: '距離' })) : []),
+    ]);
+  }, [pin?.lat, pin?.lng, bldRadiiKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 現在モードの全エリア
   const currentAreas = mode === 'town' ? townAreas : prefMunis;
   const byCode = useMemo(() => Object.fromEntries(currentAreas.map((a) => [a.code, a])), [currentAreas]);
@@ -230,6 +246,17 @@ export default function App() {
   }, [analysis]);
   const bestCode = analysis?.scoring?.best?.code;
   const ngSet = useMemo(() => new Set(ngCodes), [ngCodes]);
+  // 建物・競合・参考地点のピン（地図用）
+  const buildingMarkers = useMemo(() => {
+    if (!bld.open) return [];
+    const sel = new Set(bld.selected);
+    return [
+      ...bld.buildings.map((b) => ({ ...b, kind: 'building', selected: sel.has(b.id), approx: b.source === 'town', distanceLabel: pin ? fmtDist(distM(pin, b)) : '' })),
+      ...bld.refs,
+    ];
+  }, [bld, pin]);
+  const onBuildingClick = useCallback((id) => setBld((s) => ({ ...s, selected: s.selected.includes(id) ? s.selected.filter((x) => x !== id) : [...s.selected, id] })), []);
+  const onBuildingMove = useCallback((id, ll) => setBld((s) => ({ ...s, buildings: s.buildings.map((b) => (b.id === id ? { ...b, ...ll, source: 'manual' } : b)) })), []);
   const subRate = Number(subRatePct) > 0 && Number(subRatePct) <= 100 ? Number(subRatePct) / 100 : null;
   const ngAreaList = useMemo(() => (mode === 'town' ? ngCodes.map((c) => byCode[c]).filter(Boolean) : []), [mode, ngCodes, byCode]);
   // 顧客の集計（退会者・店舗の絞り込み後）
@@ -936,6 +963,9 @@ export default function App() {
             <button className={mode === 'municipality' ? 'on' : ''} onClick={() => switchMode('municipality')}>市区町村 配布（全国）</button>
           </div>
 
+          <BuildingsPanel bld={bld} setBld={setBld} pin={pin} setPin={setPin} mapApiRef={mapApiRef}
+            circles={circles} storeName={storeName} setStoreName={setStoreName} />
+
           {mode === 'town' ? (
             <Section title="町丁目を読み込む（国勢調査の実境界）">
               <Field label="都道府県">
@@ -1295,7 +1325,7 @@ export default function App() {
             <div className="circlebar">
               {circles.map((c, i) => (
                 <span key={c.id} className="circlechip">
-                  円{i + 1}（{c.radiusKm}km{c.drawOnly ? '・円のみ' : c.tag ? `・${c.tag}` : ''}）
+                  円{i + 1}（{c.radiusKm < 1 ? `${Math.round(c.radiusKm * 1000)}m` : `${c.radiusKm}km`}{c.tag ? `・${c.tag}` : c.drawOnly ? '・円のみ' : ''}）
                   <button onClick={() => removeCircle(c.id)}>×</button>
                 </span>
               ))}
@@ -1312,6 +1342,10 @@ export default function App() {
               points={mapPoints}
               competitors={competitors}
               customers={custMarkers}
+              buildings={buildingMarkers}
+              onBuildingClick={onBuildingClick}
+              onBuildingMove={onBuildingMove}
+              buildingsDraggable={!!bld.draggable}
               circles={circles}
               pin={pin}
               pinLabel={storeName}

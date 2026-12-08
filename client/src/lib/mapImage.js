@@ -129,11 +129,12 @@ async function drawBaseMap(ctx, cx, cy, zf) {
  * @param {string} [p.pinLabel] 店名など
  * @param {(name:string)=>string} [p.labelOf]
  */
-export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = null, pinLabel = '', labelOf = townLabel, competitors = [], competitorLabel = '競合', customers = [], removedAreas = [], fitPoints = [] }) {
+export async function buildMapImage({ areas, ngAreas = [], buildings = [], circles = [], pin = null, pinLabel = '', labelOf = townLabel, competitors = [], competitorLabel = '競合', customers = [], removedAreas = [], fitPoints = [] }) {
   // removedAreas: 前回配布して今回外した町丁目（灰色の破線）。fitPoints: 表示範囲に含めたい点（顧客の分布など）
   // 表示範囲は選択エリア（とピン）に合わせる。円は範囲外にはみ出してもよい（エリアをできるだけ大きく写す）
   const pts = [];
   for (const a of [...areas, ...ngAreas]) for (const ring of a.rings) for (const [lng, lat] of ring) pts.push({ lat, lng });
+  for (const b of buildings) if (b.lat != null) pts.push({ lat: b.lat, lng: b.lng });
   if (!pts.length) {
     for (const c of circles) {
       const dLat = c.radiusKm / 111.32, dLng = c.radiusKm / (111.32 * Math.cos((c.lat * Math.PI) / 180));
@@ -143,6 +144,16 @@ export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = n
   for (const a of removedAreas) for (const ring of a.rings) for (const [lng, lat] of ring) pts.push({ lat, lng });
   for (const p of fitPoints) if (Number.isFinite(p?.lat) && Number.isFinite(p?.lng)) pts.push(p);
   if (pin) pts.push(pin);
+  // 建物の地図: 距離の円も入れ、ピンや棟名が切れないよう周りに余白をとる
+  if (buildings.some((b) => b.lat != null)) {
+    for (const c of circles) {
+      const dLat = c.radiusKm / 111.32, dLng = c.radiusKm / (111.32 * Math.cos((c.lat * Math.PI) / 180));
+      pts.push({ lat: c.lat + dLat, lng: c.lng + dLng }, { lat: c.lat - dLat, lng: c.lng - dLng });
+    }
+    const lats = pts.map((q) => q.lat), lngs = pts.map((q) => q.lng);
+    const mLat = (Math.max(...lats) - Math.min(...lats)) * 0.08 || 0.002, mLng = (Math.max(...lngs) - Math.min(...lngs)) * 0.08 || 0.002;
+    pts.push({ lat: Math.max(...lats) + mLat, lng: Math.max(...lngs) + mLng }, { lat: Math.min(...lats) - mLat, lng: Math.min(...lngs) - mLng });
+  }
   if (!pts.length) throw new Error('地図に描くエリアがありません');
 
   const { zoom, cx, cy } = fitView(pts);
@@ -204,17 +215,17 @@ export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = n
 
   // 円（赤）
   const circleLabels = [];
-  for (const c of circles) {
+  circles.forEach((c, ci) => {
     const p = project(c.lat, c.lng);
     const mpp = (156543.03392 * Math.cos((c.lat * Math.PI) / 180)) / 2 ** zoom; // m/論理px
     const r = ((c.radiusKm * 1000) / mpp) * SCALE;
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.lineWidth = 3 * SCALE; ctx.strokeStyle = '#ef1c1c'; ctx.stroke();
-    const ang = (20 * Math.PI) / 180; // 円周上（右やや下）に半径を表示
+    const ang = ((20 + ci * 28) * Math.PI) / 180; // 円周上（右やや下）に半径を表示。円ごとに角度をずらして重ねない
     const lx = p.x + r * Math.cos(ang), ly = p.y + r * Math.sin(ang);
     // 円が地図からはみ出すときも、半径の表示は地図の中に収める
-    circleLabels.push({ text: `${c.radiusKm}km`, x: Math.min(Math.max(lx, 30 * SCALE), canvas.width - 30 * SCALE), y: Math.min(Math.max(ly, 14 * SCALE), MH * SCALE - 14 * SCALE) });
-  }
+    circleLabels.push({ text: c.radiusKm < 1 ? `${Math.round(c.radiusKm * 1000)}m` : `${c.radiusKm}km`, x: Math.min(Math.max(lx, 30 * SCALE), canvas.width - 30 * SCALE), y: Math.min(Math.max(ly, 14 * SCALE), MH * SCALE - 14 * SCALE) });
+  });
 
   // 町名ラベル（区画の幅に収まる大きさで、区画の中心に）
   for (const a of [...areas, ...ngAreas]) {
@@ -258,6 +269,35 @@ export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = n
     custShown += c.count;
   }
 
+  // 建物（棟）: 部数入りの丸（配布する棟はオレンジ）と棟名。競合・参考地点は色違いのピン
+  let bSel = 0, bSelCopies = 0, bOther = 0, nComp = 0, nRef = 0;
+  for (const b of buildings) {
+    if (b.lat == null) continue;
+    const p = project(b.lat, b.lng);
+    if (p.x < 0 || p.y < 0 || p.x > canvas.width || p.y > MH * SCALE) continue;
+    if (b.kind !== 'building') {
+      const color = b.kind === 'competitor' ? '#7c3aed' : '#16a34a';
+      if (b.kind === 'competitor') nComp++; else nRef++;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.scale(0.9, 0.9);
+      const r = 9 * SCALE;
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-r * 0.2, -r * 1.1, -r, -r * 1.4, -r, -r * 2.1); ctx.arc(0, -r * 2.1, r, Math.PI, 0);
+      ctx.bezierCurveTo(r, -r * 1.4, r * 0.2, -r * 1.1, 0, 0); ctx.closePath();
+      ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 1.2 * SCALE; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.restore();
+      drawLabel(ctx, b.name, p.x, p.y + 11 * SCALE, { size: 9, border: color, color });
+      continue;
+    }
+    const r = 12 * SCALE;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = b.selected ? '#ea580c' : '#ffffff'; ctx.fill();
+    ctx.lineWidth = 2 * SCALE; ctx.strokeStyle = '#c2410c'; ctx.stroke();
+    ctx.font = `bold ${9.5 * SCALE}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = b.selected ? '#fff' : '#c2410c';
+    ctx.fillText(b.copies != null ? String(b.copies) : '?', p.x, p.y + 0.5 * SCALE);
+    if (b.selected) { bSel++; bSelCopies += b.copies || 0; drawLabel(ctx, b.name, p.x, p.y + r + 9 * SCALE, { size: 9, border: '#c2410c' }); } else bOther++;
+  }
+
   // 半径ラベルは町名より手前に
   for (const l of circleLabels) drawLabel(ctx, l.text, l.x, l.y, { size: 11, border: '#ef1c1c', color: '#b91c1c' });
 
@@ -274,11 +314,15 @@ export async function buildMapImage({ areas, ngAreas = [], circles = [], pin = n
   const legend = [];
   if (areas.length) legend.push({ type: 'area', text: ngAreas.length ? 'ポスティング' : '配布エリア' });
   if (ngAreas.length) legend.push({ type: 'ng', text: `新聞折込（${ngAreas.length}町丁目）` });
+  if (bSel) legend.push({ type: 'bsel', text: `配布する棟（${bSel}棟・${bSelCopies.toLocaleString()}部）` });
+  if (bOther) legend.push({ type: 'both', text: `配布しない棟（${bOther}）` });
+  if (nComp) legend.push({ type: 'comp', text: `競合（${nComp}）` });
+  if (nRef) legend.push({ type: 'ref', text: `参考地点（${nRef}）` });
   if (removedAreas.length) legend.push({ type: 'removed', text: `前回から除外（${removedAreas.length}）` });
   if (circles.length) legend.push({ type: 'circle', text: '半径' });
   if (compShown) legend.push({ type: 'comp', text: `${competitorLabel}（${compShown}件）` });
   if (custShown) legend.push({ type: 'cust', text: `顧客（${Math.round(custShown)}人）` });
-  if (pin && pinLabel) legend.push({ type: 'pin', text: pinLabel });
+  if (pin && pinLabel && !buildings.length) legend.push({ type: 'pin', text: pinLabel });
   drawLegendBar(ctx, legend, baseMap ? '' : '背景地図なし（Maps Static API を確認）');
 
   return {
@@ -300,7 +344,12 @@ function drawLegendBar(ctx, items, note) {
   let x = 10 * SCALE;
   const icon = 16 * SCALE, gap = 6 * SCALE;
   for (const it of items) {
-    if (it.type === 'ng') {
+    if (it.type === 'bsel' || it.type === 'both') {
+      ctx.beginPath(); ctx.arc(x + icon / 2, cy, 6 * SCALE, 0, Math.PI * 2);
+      ctx.fillStyle = it.type === 'bsel' ? '#ea580c' : '#fff'; ctx.fill(); ctx.lineWidth = 1.5 * SCALE; ctx.strokeStyle = '#c2410c'; ctx.stroke();
+    } else if (it.type === 'ref') {
+      ctx.beginPath(); ctx.arc(x + icon / 2, cy, 6 * SCALE, 0, Math.PI * 2); ctx.fillStyle = '#16a34a'; ctx.fill();
+    } else if (it.type === 'ng') {
       ctx.fillStyle = 'rgba(59,130,246,0.5)'; ctx.fillRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
       ctx.lineWidth = 1 * SCALE; ctx.strokeStyle = '#1e3a8a'; ctx.strokeRect(x, cy - 5 * SCALE, icon, 10 * SCALE);
     } else if (it.type === 'area') {
@@ -328,7 +377,13 @@ function drawLegendBar(ctx, items, note) {
   }
   if (note) {
     ctx.font = `${10 * SCALE}px ${FONT}`;
-    ctx.fillStyle = '#777'; ctx.textAlign = 'right';
-    ctx.fillText(note, ctx.canvas.width - 8 * SCALE, cy);
+    const nw = ctx.measureText(note).width;
+    if (x + nw < ctx.canvas.width - 8 * SCALE) {
+      ctx.fillStyle = '#777'; ctx.textAlign = 'right';
+      ctx.fillText(note, ctx.canvas.width - 8 * SCALE, cy);
+    } else {
+      // 凡例と重なるときは地図の右上に
+      drawLabel(ctx, note, ctx.canvas.width - nw / 2 - 16 * SCALE, 14 * SCALE, { size: 10, bg: '#fff', border: '#999', color: '#555' });
+    }
   }
 }

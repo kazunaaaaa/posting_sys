@@ -58,4 +58,24 @@ export const api = {
     const m = cd.match(/filename\*=UTF-8''([^;]+)/);
     return { blob: await res.blob(), filename: m ? decodeURIComponent(m[1]) : 'エリア表.xlsx' };
   },
+  // 物件リスト（.xlsx）→ 表
+  buildingsXlsxRows: async (file) => {
+    const res = await fetch(BASE + '/buildings/xlsx-rows', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+    return j;
+  },
+  exportBuildingsXlsx: async (payload) => {
+    const res = await fetch(BASE + '/buildings/export-xlsx', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { msg = (await res.json()).error || msg; } catch { /* noop */ }
+      throw new Error(msg);
+    }
+    const cd = res.headers.get('content-disposition') || '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/);
+    return { blob: await res.blob(), filename: m ? decodeURIComponent(m[1]) : '建物配布リスト.xlsx' };
+  },
 };

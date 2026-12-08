@@ -11,6 +11,7 @@ function scoreColor(score) {
 
 export default function SvgMapView({
   polygons, points, competitors, customers = [], circles = [], pin = null, pinLabel = '', barriers = [], businessIcon, onToggle, onApi, emptyHint,
+  buildings = [], onBuildingClick,
 }) {
   const [hover, setHover] = useState(null);
   const W = 900, H = 640, pad = 44;
@@ -25,6 +26,7 @@ export default function SvgMapView({
     for (const p of points) acc(p.lng, p.lat);
     for (const c of competitors) acc(c.lng, c.lat);
     for (const c of circles) acc(c.lng, c.lat);
+    for (const b of buildings) if (b.lat != null) acc(b.lng, b.lat);
     if (pin) acc(pin.lng, pin.lat);
     if (!Number.isFinite(minLng)) return null;
     const latMid = (minLat + maxLat) / 2;
@@ -40,7 +42,7 @@ export default function SvgMapView({
     });
     const mToPx = scale / 111320; // メートル→ピクセル（緯度基準の近似）
     return { project, mToPx, center: { lat: latMid, lng: (minLng + maxLng) / 2 } };
-  }, [polygons, points, competitors, circles, pin]);
+  }, [polygons, points, competitors, circles, pin, buildings]);
 
   // 地図API（中心取得）を親へ公開。SVGは住所ジオコーディング非対応。
   useEffect(() => {
@@ -126,6 +128,27 @@ export default function SvgMapView({
             <circle key={c.id} cx={s.x} cy={s.y} r={5.5} fill="#7c3aed" fillOpacity="0.85" stroke="#fff" strokeWidth="1.3">
               <title>{`${c.name}${c.rating ? ` ★${c.rating}` : ''}`}</title>
             </circle>
+          );
+        })}
+        {/* 建物（棟）・競合・参考地点 */}
+        {buildings.filter((b) => b.lat != null).map((b) => {
+          const s = project(b.lng, b.lat);
+          if (b.kind !== 'building') {
+            const color = { competitor: '#7c3aed', reference: '#16a34a' }[b.kind];
+            return (
+              <g key={'bd-' + b.id} pointerEvents="none">
+                <path d={`M ${s.x} ${s.y} C ${s.x - 2} ${s.y - 10} ${s.x - 8} ${s.y - 12} ${s.x - 8} ${s.y - 18} A 8 8 0 1 1 ${s.x + 8} ${s.y - 18} C ${s.x + 8} ${s.y - 12} ${s.x + 2} ${s.y - 10} ${s.x} ${s.y} Z`} fill={color} stroke="#fff" strokeWidth="1.2" />
+                <text x={s.x} y={s.y - 15} textAnchor="middle" fontSize="9" fontWeight="700" fill="#fff">{b.kind === 'competitor' ? '競' : '参'}</text>
+                <text x={s.x} y={s.y + 11} textAnchor="middle" fontSize="10" fill="#111" stroke="#fff" strokeWidth="3" paintOrder="stroke">{b.name}</text>
+              </g>
+            );
+          }
+          return (
+            <g key={'bd-' + b.id} className="bldpin" style={{ cursor: 'pointer' }} onClick={() => onBuildingClick?.(b.id)}>
+              <title>{`${b.name}　${b.copies ?? '?'}部${b.distanceLabel ? `　中心から${b.distanceLabel}` : ''}`}</title>
+              <circle cx={s.x} cy={s.y} r={13} fill={b.selected ? '#ea580c' : '#fff'} fillOpacity="0.95" stroke={b.approx ? '#9ca3af' : '#c2410c'} strokeWidth="2" />
+              <text x={s.x} y={s.y + 3.5} textAnchor="middle" fontSize="9.5" fontWeight="700" fill={b.selected ? '#fff' : '#c2410c'} pointerEvents="none">{b.copies ?? '?'}</text>
+            </g>
           );
         })}
         {/* 中心地のピン */}
